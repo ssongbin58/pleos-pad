@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#060a15">
+  <meta name="description" content="현대자동차 어등대리점 영업 현장용 플레오스 패드 — 실시간 지도·GPS 속도계·상담 메모·자주 가는 곳·빠른 앱 런처">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="플레오스 패드">
+  <title>플레오스 패드</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+<!-- 아이콘 스프라이트 -->
+<svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.8 12 3l9 7.8V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6.5h6V21"/></symbol>
+  <symbol id="i-nav" viewBox="0 0 24 24"><path d="M12 3.2 19.2 20l-7.2-3.9L4.8 20z"/></symbol>
+  <symbol id="i-memo" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4.5"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.5v.2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+  <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22"/></symbol>
+  <symbol id="i-traffic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="3.5"/><circle cx="12" cy="7.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="16.5" r="1.4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2.5" y="8" width="16" height="8" rx="2.5"/><path d="M21 11v2"/><path d="M6 11v2"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/></symbol>
+  <symbol id="i-fuel" viewBox="0 0 24 24"><path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h14M8 9h4"/><path d="M15 8h2l2 2.5V17a1.5 1.5 0 0 1-3 0V11"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 5 13h5l-1 9 8-11h-5z"/></symbol>
+  <symbol id="i-parking" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M10 16V8h3a2.5 2.5 0 0 1 0 5h-3"/></symbol>
+  <symbol id="i-cup" viewBox="0 0 24 24"><path d="M5 8h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 9h1.5a2.5 2.5 0 0 1 0 5H16M8 3v2M11 3v2"/></symbol>
+  <symbol id="i-food" viewBox="0 0 24 24"><path d="M4 12h16a8 8 0 0 1-16 0z"/><path d="M9 8V4.5M12 8V4M15 8V4.5"/></symbol>
+  <symbol id="i-store" viewBox="0 0 24 24"><path d="M4 9l1.5-5h13L20 9"/><path d="M4 9v11h16V9"/><path d="M9 20v-6h6v6"/></symbol>
+  <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0-5.2 5.2L4 17l3 3 5.3-5.3a4 4 0 0 0 5.2-5.2l-2.6 2.6-2.4-.6-.6-2.4z"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="M5 16v2a1 1 0 0 1-1 1H3v-7l2-5h14l2 5v7h-1a1 1 0 0 1-1-1v-2z"/><circle cx="7.5" cy="16" r="1.5"/><circle cx="16.5" cy="16" r="1.5"/><path d="M3 12h18"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4.5 18a9 9 0 1 1 15 0"/><path d="M12 14l4.2-4.2"/><circle cx="12" cy="14" r="1.3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M8 11l4 4 4-4M5 20h14"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5M8 9l4-4 4 4M5 20h14"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l2 2"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-calc" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7"/><path d="M8.5 12h.2M12 12h.2M15.5 12h.2M8.5 15.5h.2M12 15.5h.2M15.5 15.5h.2M8.5 18.5h.2M12 18.5h.2M15.5 18.5h.2"/></symbol>
+  <symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-4 7.5"/></symbol>
+  <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12.5" rx="2.5"/><path d="M8.5 7.5V6a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v1.5M3 12.5h18"/></symbol>
+  <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2V21M15 9.5h3.5a1.5 1.5 0 0 1 1.5 1.5v10M3 21h18"/><path d="M7.5 7.5h4M7.5 11.5h4M7.5 15.5h4"/></symbol>
+  <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19z"/><path d="M12 10v4.5"/><path d="M12 17.3v.2"/></symbol>
+</svg>
+
+<!-- 상단 상태바 -->
+<header class="statusbar" id="statusbar">
+  <div class="brand">
+    <span class="brand-logo" aria-hidden="true">
+      <svg class="ic"><use href="#i-nav"/></svg>
+    </span>
+    <div class="brand-text">
+      <strong>플레오스 패드</strong>
+      <span>PLEOS PAD · 영업 현장용</span>
+    </div>
+  </div>
+
+  <div class="status-right">
+    <span class="pill online" id="onlinePill" title="인터넷 연결 상태">
+      <i class="dot" aria-hidden="true"></i>
+      <span class="online-label" id="onlineText">온라인</span>
+    </span>
+    <span class="pill clock" title="현재 시각">
+      <svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg>
+      <span id="statusClockDesk">--:--</span>
+      <span id="statusClockMob" class="mob-only">--:--</span>
+    </span>
+    <span class="pill battery" id="batteryPill" title="배터리 상태">
+      <svg class="ic" aria-hidden="true"><use href="#i-battery"/></svg>
+      <span id="batteryText">배터리 --</span>
+      <span id="batteryTextMob" class="mob-only">--%</span>
+    </span>
+    <button type="button" class="icon-btn" id="themeToggle" aria-label="다크·라이트 테마 전환" title="다크·라이트 전환">
+      <svg class="ic ic-moon" aria-hidden="true"><use href="#i-moon"/></svg>
+      <svg class="ic ic-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="fullscreenToggle" aria-label="전체화면 전환" title="전체화면">
+      <svg class="ic ic-expand" aria-hidden="true"><use href="#i-expand"/></svg>
+      <svg class="ic ic-shrink" aria-hidden="true"><use href="#i-shrink"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="settingsBtn" aria-label="설정 열기" title="설정 (TMAP AppKey)">
+      <svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="app-main" id="appMain">
+
+  <!-- ================= 홈 ================= -->
+  <section class="view is-active" id="view-home" data-view="home" aria-label="홈">
+    <div class="home-grid">
+
+      <section class="card hero card-pad">
+        <div class="hero-top">
+          <span class="eyebrow" id="homeGreeting">오늘도 안전운전하세요</span>
+          <span class="mode-badge" id="homeModeBadge">기본 지도</span>
+        </div>
+        <div class="hero-clock" aria-live="off">
+          <span class="hero-time" id="homeClock">--:--</span>
+          <span class="hero-sec" id="homeSeconds">00</span>
+        </div>
+        <p class="hero-date" id="homeDate">—</p>
+        <div class="hero-actions">
+          <button type="button" class="btn primary" data-goto="nav">
+            <svg class="ic" aria-hidden="true"><use href="#i-nav"/></svg>내비 열기
+          </button>
+          <button type="button" class="btn ghost" data-goto="memo">
+            <svg class="ic" aria-hidden="true"><use href="#i-memo"/></svg>상담 메모
+          </button>
+          <button type="button" class="btn ghost" data-action="locate">
+            <svg class="ic" aria-hidden="true"><use href="#i-locate"/></svg>내 위치
+          </button>
+        </div>
+      </section>
+
+      <section class="card speedo-card card-pad" aria-label="GPS 속도계">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg>GPS 속도계</h2>
+          <button type="button" class="btn small primary" id="speedToggle" aria-pressed="false">속도계 켜기</button>
+        </div>
+        <div class="speedo-readout">
+          <span class="speedo-value" id="speedValue">--</span>
+          <span class="speedo-unit">km/h</span>
+        </div>
+        <p class="speedo-status" id="speedStatus">꺼짐 · 켜면 현재 속도를 실시간으로 보여줘요.</p>
+      </section>
+
+      <section class="card card-pad fav-card" aria-label="자주 가는 곳">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-star"/></svg>자주 가는 곳</h2>
+          <button type="button" class="text-btn" data-goto="nav">관리 <svg class="ic" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+        </div>
+        <div class="fav-grid" id="homeFavorites"></div>
+      </section>
+
+      <section class="card card-pad memo-peek" aria-label="상담 메모 요약">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-memo"/></svg>상담 메모</h2>
+          <span class="soft-badge"><i class="dot"></i>기기에 자동 저장됨</span>
+        </div>
+        <div class="memo-peek-head">
+          <span class="memo-count-line" id="homeMemoCount">아직 메모가 없어요</span>
+          <button type="button" class="btn small ghost" data-goto="memo" id="homeMemoAdd">
+            <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>새 메모
+          </button>
+        </div>
+        <ul class="memo-peek-list" id="homeMemoList"></ul>
+      </section>
+
+      <section class="card card-pad launcher-card" aria-label="빠른 앱 런처">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg>빠른 앱 런처</h2>
+          <button type="button" class="text-btn" data-goto="apps">앱 관리 <svg class="ic" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+        </div>
+        <div class="launcher-grid" id="homeLauncher"></div>
+      </section>
+
+    </div>
+  </section>
+
+  <!-- ================= 내비 ================= -->
+  <section class="view" id="view-nav" data-view="nav" aria-label="내비게이션">
+    <div class="nav-layout">
+
+      <section class="card map-card" aria-label="지도">
+        <div class="map-wrap">
+          <div id="map" class="map-canvas" role="application" aria-label="실시간 지도"></div>
+
+          <form class="map-search" id="searchForm" role="search" autocomplete="off">
+            <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+            <input type="search" id="destInput" placeholder="어디로 갈까요? 장소 · 주소 입력" aria-label="목적지 검색" enterkeyhint="search">
+            <button type="button" class="search-clear" id="searchClear" aria-label="검색어 지우기" hidden>
+              <svg class="ic" aria-hidden="true"><use href="#i-close"/></svg>
+            </button>
+            <button type="submit" class="search-go" id="searchBtn" aria-label="검색">
+              <svg class="ic" aria-hidden="true"><use href="#i-arrow-right"/></svg>
+            </button>
+          </form>
+
+          <div class="search-results" id="searchResults" hidden></div>
+
+          <div class="map-controls">
+            <button type="button" class="map-btn" id="locateBtn" title="내 위치로 이동">
+              <svg class="ic" aria-hidden="true"><use href="#i-locate"/></svg><span>내 위치</span>
+            </button>
+            <button type="button" class="map-btn" id="trafficBtn" aria-pressed="false" title="실시간 교통정보 레이어">
+              <svg class="ic" aria-hidden="true"><use href="#i-traffic"/></svg><span>교통정보</span>
+            </button>
+          </div>
+        </div>
+        <div class="map-status" id="mapStatus">
+          <i class="dot"></i>
+          <span id="mapStatusText">기본 지도 · 불러오는 중…</span>
+        </div>
+      </section>
+
+      <aside class="nav-side">
+
+        <section class="card card-pad" aria-label="길안내 시작">
+          <div class="card-head">
+            <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-nav"/></svg>길안내 시작</h2>
+            <span class="mode-badge small" id="navModeBadge">기본 지도</span>
+          </div>
+
+          <div class="dest-box" id="destBox">
+            <div class="dest-empty" id="destEmpty">목적지를 검색하거나 자주 가는 곳을 고르세요.</div>
+            <div class="dest-selected" id="destSelected" hidden>
+              <span class="dest-pin"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg></span>
+              <div class="dest-meta">
+                <strong id="destName">—</strong>
+                <span id="destAddr">—</span>
+              </div>
+              <button type="button" class="icon-btn tiny" id="destClear" aria-label="목적지 지우기" title="목적지 지우기">
+                <svg class="ic" aria-hidden="true"><use href="#i-close"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="seg" id="providerGroup" role="radiogroup" aria-label="길안내 앱 선택">
+            <button type="button" class="seg-btn" data-provider="tmap" role="radio" aria-checked="true">티맵</button>
+            <button type="button" class="seg-btn" data-provider="kakao" role="radio" aria-checked="false">카카오맵</button>
+            <button type="button" class="seg-btn" data-provider="naver" role="radio" aria-checked="false">네이버지도</button>
+            <button type="button" class="seg-btn" data-provider="google" role="radio" aria-checked="false">구글</button>
+          </div>
+
+          <button type="button" class="btn primary block" id="startNavBtn">
+            <svg class="ic" aria-hidden="true"><use href="#i-nav"/></svg><span id="startNavLabel">길안내 시작</span>
+          </button>
+
+          <div class="route-box" id="routeBox" hidden>
+            <div class="route-main" id="routeMain">—</div>
+            <div class="route-sub" id="routeSub">—</div>
+          </div>
+        </section>
+
+        <section class="card card-pad" aria-label="주변 바로 검색">
+          <div class="card-head">
+            <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>주변 바로 검색</h2>
+          </div>
+          <div class="chip-wrap" id="nearbyChips">
+            <button type="button" class="chip" data-nearby="fuel"><svg class="ic" aria-hidden="true"><use href="#i-fuel"/></svg>주유소</button>
+            <button type="button" class="chip" data-nearby="ev"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>전기차 충전소</button>
+            <button type="button" class="chip" data-nearby="parking"><svg class="ic" aria-hidden="true"><use href="#i-parking"/></svg>주차장</button>
+            <button type="button" class="chip" data-nearby="cafe"><svg class="ic" aria-hidden="true"><use href="#i-cup"/></svg>카페</button>
+            <button type="button" class="chip" data-nearby="food"><svg class="ic" aria-hidden="true"><use href="#i-food"/></svg>맛집</button>
+            <button type="button" class="chip" data-nearby="store"><svg class="ic" aria-hidden="true"><use href="#i-store"/></svg>편의점</button>
+            <button type="button" class="chip" data-nearby="service"><svg class="ic" aria-hidden="true"><use href="#i-wrench"/></svg>현대자동차 서비스센터</button>
+          </div>
+        </section>
+
+        <section class="card card-pad" aria-label="자주 가는 곳 관리">
+          <div class="card-head">
+            <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-star"/></svg>자주 가는 곳</h2>
+            <button type="button" class="text-btn" id="favAddBtn"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>추가</button>
+          </div>
+          <div class="fav-list" id="favList"></div>
+        </section>
+
+        <section class="card card-pad" aria-label="최근 목적지">
+          <div class="card-head">
+            <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg>최근 목적지</h2>
+            <button type="button" class="text-btn" id="recentClearBtn" hidden>전체 비우기</button>
+          </div>
+          <div class="recent-list" id="recentList"></div>
+        </section>
+
+      </aside>
+    </div>
+  </section>
+
+  <!-- ================= 메모 ================= -->
+  <section class="view" id="view-memo" data-view="memo" aria-label="상담 메모">
+    <div class="memo-layout">
+      <section class="card card-pad">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-memo"/></svg>상담 메모</h2>
+          <span class="soft-badge"><i class="dot"></i>기기에 자동 저장됨</span>
+        </div>
+        <p class="card-desc">고객 이름·차종·약속 시간을 빠르게 적어두면 이 기기 브라우저에 영구 저장돼요. 앱을 닫았다 열어도 그대로 남아 있어요.</p>
+
+        <form id="memoForm" class="memo-form" novalidate>
+          <div class="form-row three">
+            <label class="field">
+              <span>고객 이름</span>
+              <input type="text" id="memoName" placeholder="예: 홍길동" maxlength="40" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>차종</span>
+              <input type="text" id="memoCar" placeholder="예: 그랜저 HEV" maxlength="40" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>약속 시간</span>
+              <input type="text" id="memoTime" placeholder="예: 오늘 오후 3시" maxlength="40" autocomplete="off">
+            </label>
+          </div>
+          <div class="form-row text-row">
+            <label class="field grow">
+              <span>메모 내용</span>
+              <textarea id="memoText" rows="2" placeholder="상담 내용·요청사항을 적어두세요 (예: 싼타페 F/L 하이브리드 캘리그래피 견적 요청)" maxlength="500"></textarea>
+            </label>
+            <button type="submit" class="btn primary memo-save" id="memoSaveBtn">
+              <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>저장
+            </button>
+          </div>
+        </form>
+
+        <div class="memo-toolbar">
+          <span class="memo-count-line" id="memoCount">전체 0건</span>
+          <div class="toolbar-actions">
+            <button type="button" class="btn small ghost" id="memoCopyBtn"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg>전체 복사</button>
+            <button type="button" class="btn small ghost" id="memoClearDoneBtn"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>완료 항목 지우기</button>
+            <button type="button" class="btn small ghost" id="memoClearAllBtn"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>전체 삭제</button>
+          </div>
+        </div>
+
+        <ul class="memo-list" id="memoList"></ul>
+      </section>
+    </div>
+  </section>
+
+  <!-- ================= 앱 ================= -->
+  <section class="view" id="view-apps" data-view="apps" aria-label="빠른 앱 런처">
+    <div class="apps-layout">
+      <section class="card card-pad">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg>빠른 앱 런처</h2>
+          <button type="button" class="text-btn" id="appsRestoreBtn"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>기본 카드 복원</button>
+        </div>
+        <p class="card-desc">자주 쓰는 업무 사이트를 카드로 추가해 두고 한 번에 열 수 있어요. 새 탭에서 열립니다.</p>
+        <div class="app-grid" id="appGrid"></div>
+      </section>
+
+      <section class="card card-pad" aria-label="앱 카드 추가">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span id="appFormTitle">새 앱 카드 추가</span></h2>
+        </div>
+        <form id="appForm" class="app-form" novalidate>
+          <label class="field">
+            <span>앱 이름</span>
+            <input type="text" id="appTitle" placeholder="예: 현대자동차 TOPS" maxlength="40" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>주소 (URL)</span>
+            <input type="url" id="appUrl" placeholder="예: https://mtops.hmc.co.kr" maxlength="500" autocomplete="off" inputmode="url">
+          </label>
+          <label class="field">
+            <span>짧은 설명 (선택)</span>
+            <input type="text" id="appSubtitle" placeholder="예: 판매관리" maxlength="40" autocomplete="off">
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn primary" id="appAddBtn"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>카드 추가</button>
+            <button type="button" class="btn ghost" id="appCancelBtn" hidden>수정 취소</button>
+          </div>
+          <p class="hint" id="appFormHint">주소는 http:// 또는 https:// 없이 적어도 자동으로 붙여요.</p>
+        </form>
+      </section>
+    </div>
+  </section>
+
+  <!-- ================= 안내 ================= -->
+  <section class="view" id="view-guide" data-view="guide" aria-label="안내">
+    <div class="guide-grid">
+
+      <section class="card card-pad guide-key-card">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>TMAP AppKey 연결</h2>
+          <span class="mode-badge small" id="guideKeyStatus">기본 지도 모드</span>
+        </div>
+        <p class="card-desc">TMAP AppKey를 입력하면 지도가 TMAP 지도로 바뀌고 <strong>실시간 교통정보 레이어</strong>, <strong>주변 카테고리 검색</strong>, <strong>자동차 경로 요약(거리·예상 시간)</strong>이 켜져요. 키는 이 기기에만 저장되며 서버로 보내지 않아요.</p>
+        <form id="guideKeyForm" class="key-form" novalidate>
+          <label class="field grow">
+            <span>TMAP AppKey</span>
+            <input type="text" id="guideKeyInput" placeholder="SK open API 앱키(appKey)를 붙여넣으세요" autocomplete="off" spellcheck="false" maxlength="200">
+          </label>
+          <div class="key-actions">
+            <button type="submit" class="btn primary"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>저장하고 연결</button>
+            <button type="button" class="btn ghost" id="guideKeyDelete"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>키 삭제</button>
+          </div>
+        </form>
+        <p class="hint" id="guideKeyHint">키가 없으면 기본 지도(CartoDB 다크/라이트)로 계속 쓸 수 있어요.</p>
+
+        <div class="notice warn" id="guideKeyNotice" hidden></div>
+
+        <h3 class="sub-title">무료 AppKey 발급 방법</h3>
+        <ol class="steps">
+          <li><strong>SK open API 가입</strong> — <a href="https://openapi.sk.com" target="_blank" rel="noopener noreferrer">openapi.sk.com</a> 접속 → 회원가입(개인회원, T 아이디 로그인 가능) 후 로그인.</li>
+          <li><strong>앱 만들기</strong> — 오른쪽 위 대시보드 → 왼쪽 <em>앱</em> 메뉴 → <em>앱 만들기</em> → 앱 이름 입력(예: Pleos Pad). 앱을 만들면 appKey가 자동 발급돼요.</li>
+          <li><strong>TMAP 무료 상품 신청</strong> — 상단 PRODUCT → 교통/위치 → TMAP API → <em>API 사용 요금</em> → 무료체험(Free) <em>사용하기</em> → 만든 앱 선택 → 약관 동의 후 <em>사용 신청하기</em>.</li>
+          <li><strong>AppKey 복사</strong> — 대시보드 → 앱 → 내 앱 → <em>앱키(appKey)</em> 탭에서 복사 → 위 입력칸에 붙여넣고 <em>저장하고 연결</em>.</li>
+          <li><strong>도메인 확인</strong> — 지도가 “키 오류”로 기본 지도에 머물면, 콘솔에서 이 앱의 서비스(Web) URL에 이 페이지 주소(예: <code>https://아이디.github.io/저장소/</code> 또는 <code>http://localhost:8080</code>)를 등록해 주세요.</li>
+        </ol>
+        <p class="hint">무료 쿼터(2027년 1월 SK open API 안내 기준, 지도 일 10만 건·검색 일 2만 건·경로/교통 일 1,000건 수준 — 세부 한도는 콘솔 공지 확인). 혼자 쓰는 패드에는 충분해요.</p>
+      </section>
+
+      <section class="card card-pad">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>데이터 · 백업</h2>
+        </div>
+        <p class="card-desc">상담 메모, 자주 가는 곳, 최근 목적지, 앱 카드, 설정은 모두 이 기기 브라우저의 <code>localStorage</code>에만 저장돼요. 기기를 바꾸기 전에는 꼭 백업해 두세요.</p>
+        <div class="data-stats" id="dataStats"></div>
+        <div class="backup-actions">
+          <button type="button" class="btn ghost" id="backupBtn"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>JSON 백업 내보내기</button>
+          <button type="button" class="btn ghost" id="importBtn"><svg class="ic" aria-hidden="true"><use href="#i-upload"/></svg>백업 가져오기</button>
+          <input type="file" id="importFile" accept="application/json,.json" hidden>
+        </div>
+        <div class="danger-zone">
+          <button type="button" class="btn danger-soft" id="resetAllBtn"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>전체 데이터 초기화</button>
+        </div>
+      </section>
+
+      <section class="card card-pad">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>사용 안내</h2>
+        </div>
+        <ul class="guide-list">
+          <li><strong>지도</strong> — 기본 상태에서는 OpenStreetMap 지도를 사용해요. 다크 테마에선 반전 필터로 다크하게, 라이트 테마에선 밝게 보여요. 어등대리점 인근(35.1605, 126.8240)을 중심으로 시작하고 ‘내 위치’를 누르면 GPS 위치로 이동합니다.</li>
+          <li><strong>GPS 속도계</strong> — 브라우저 위치 권한을 허용하면 실시간 속도를 km/h로 보여줘요. 1.5km/h 미만은 정지로 보고 0으로 표시합니다. 위치 기능은 <code>https://</code> 또는 <code>localhost</code>에서만 동작해요.</li>
+          <li><strong>길안내 시작</strong> — 목적지를 고른 뒤 앱(티맵·카카오맵·네이버지도·구글)을 선택하고 버튼을 누르면 앱 딥링크로 연결하고, 앱이 없거나 열리지 않으면 웹 지도로 넘어가요. (컴퓨터에서는 바로 웹 지도가 열립니다.)</li>
+          <li><strong>오프라인</strong> — 앱 화면(HTML·CSS·JS·Leaflet)은 첫 방문 때 캐시되어 인터넷이 끊겨도 열립니다. 지도 타일과 검색·교통·경로는 인터넷이 있어야 보여요.</li>
+          <li><strong>홈 화면에 설치</strong> — Android Chrome 메뉴 → ‘앱 설치’ 또는 ‘홈 화면에 추가’, PC Chrome 주소창의 설치 아이콘을 누르면 독립 앱처럼 전체 화면으로 열려요.</li>
+          <li><strong>개인정보</strong> — 모든 데이터는 이 기기에만 남고 어디로도 전송되지 않아요. TMAP AppKey도 이 기기 <code>localStorage</code>에만 저장되고 TMAP API 호출에만 쓰여요.</li>
+        </ul>
+      </section>
+
+    </div>
+  </section>
+
+</main>
+
+<!-- 하단 플로팅 독 -->
+<nav class="dock" aria-label="주요 메뉴">
+  <button type="button" class="dock-btn is-active" data-tab="home" aria-current="page">
+    <svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span>홈</span>
+  </button>
+  <button type="button" class="dock-btn" data-tab="nav">
+    <svg class="ic" aria-hidden="true"><use href="#i-nav"/></svg><span>내비</span>
+  </button>
+  <button type="button" class="dock-btn" data-tab="memo">
+    <svg class="ic" aria-hidden="true"><use href="#i-memo"/></svg><span>메모</span>
+  </button>
+  <button type="button" class="dock-btn" data-tab="apps">
+    <svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg><span>앱</span>
+  </button>
+  <button type="button" class="dock-btn" data-tab="guide">
+    <svg class="ic" aria-hidden="true"><use href="#i-info"/></svg><span>안내</span>
+  </button>
+</nav>
+
+<!-- 설정 모달 -->
+<div class="modal-backdrop" id="settingsModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-head">
+      <h2 id="settingsTitle"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>설정</h2>
+      <button type="button" class="icon-btn" id="settingsClose" aria-label="설정 닫기"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-section">
+        <div class="modal-label-row">
+          <span class="modal-label"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg>TMAP AppKey</span>
+          <span class="mode-badge small" id="modalKeyStatus">기본 지도 모드</span>
+        </div>
+        <div class="key-inline">
+          <input type="text" id="modalKeyInput" placeholder="TMAP AppKey 붙여넣기" autocomplete="off" spellcheck="false" aria-label="TMAP AppKey" maxlength="200">
+          <button type="button" class="btn primary small" id="modalKeySave">저장</button>
+        </div>
+        <p class="hint" id="modalKeyHint">키는 이 기기에만 저장돼요. 발급 방법은 ‘안내’ 탭에서 볼 수 있어요.</p>
+      </div>
+
+      <div class="modal-section">
+        <span class="modal-label"><svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg>화면 테마</span>
+        <div class="seg" id="modalThemeGroup" role="radiogroup" aria-label="화면 테마">
+          <button type="button" class="seg-btn" data-set-theme="dark" role="radio" aria-checked="true">다크</button>
+          <button type="button" class="seg-btn" data-set-theme="light" role="radio" aria-checked="false">라이트</button>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <button type="button" class="btn ghost block" id="modalGuideLink"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>안내 탭에서 발급 방법·백업 보기</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 자주 가는 곳 편집 모달 -->
+<div class="modal-backdrop" id="favModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="favModalTitle">
+    <div class="modal-head">
+      <h2 id="favModalTitle">자주 가는 곳</h2>
+      <button type="button" class="icon-btn" id="favCancelX" aria-label="닫기"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <label class="field" id="favLabelWrap" hidden>
+        <span>이름</span>
+        <input type="text" id="favLabelInput" placeholder="예: 거래처 · 정비소" maxlength="20" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>주소 또는 장소명</span>
+        <input type="text" id="favAddressInput" placeholder="주소를 입력하세요" maxlength="120" autocomplete="off">
+      </label>
+      <p class="hint" id="favModalHint">주소를 저장하면 지도에서 찾아 좌표까지 함께 기억해 둬요.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn primary" id="favSaveBtn"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>저장</button>
+        <button type="button" class="btn ghost" id="favDeleteBtn"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>삭제</button>
+        <button type="button" class="btn ghost" id="favCancelBtn">취소</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 확인 모달 -->
+<div class="modal-backdrop" id="confirmModal" hidden>
+  <div class="modal narrow" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMsg">
+    <div class="modal-head">
+      <h2 id="confirmTitle">확인</h2>
+    </div>
+    <div class="modal-body">
+      <p class="confirm-msg" id="confirmMsg">—</p>
+      <div class="modal-actions">
+        <button type="button" class="btn danger" id="confirmOk">확인</button>
+        <button type="button" class="btn ghost" id="confirmCancel">취소</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="./vendor/leaflet/leaflet.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

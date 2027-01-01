@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="플레오스 패드">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#142a55"/>
+      <stop offset="0.55" stop-color="#0a1731"/>
+      <stop offset="1" stop-color="#050b18"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.58">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity="0.52"/>
+      <stop offset="0.55" stop-color="#22a7ff" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#22a7ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arrow" x1="0.2" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#8fd0ff"/>
+      <stop offset="0.48" stop-color="#3b8cff"/>
+      <stop offset="1" stop-color="#1f63ff"/>
+    </linearGradient>
+    <linearGradient id="lane" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#22d3ee" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect x="5" y="5" width="502" height="502" rx="113" fill="none" stroke="#9cc0ff" stroke-opacity="0.22" stroke-width="3"/>
+  <circle cx="256" cy="240" r="220" fill="url(#glow)"/>
+
+  <!-- 도로 레인 -->
+  <path d="M92 430 H420" stroke="url(#lane)" stroke-width="8" stroke-linecap="round"/>
+  <path d="M150 430 H362" stroke="#070d1c" stroke-opacity="0.55" stroke-width="3" stroke-dasharray="20 22"/>
+
+  <!-- 내비게이션 화살표 -->
+  <path d="M256 86 L402 404 L256 334 L110 404 Z" fill="url(#arrow)" stroke="url(#arrow)" stroke-width="30" stroke-linejoin="round"/>
+  <path d="M256 118 L256 330" stroke="#eaf4ff" stroke-opacity="0.55" stroke-width="10" stroke-linecap="round"/>
+  <path d="M256 86 L402 404 L256 334 L110 404 Z" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- 위치 포인트 -->
+  <circle cx="256" cy="256" r="14" fill="#eaf6ff"/>
+  <circle cx="256" cy="256" r="30" fill="none" stroke="#7fd8ff" stroke-opacity="0.55" stroke-width="5"/>
+</svg>
