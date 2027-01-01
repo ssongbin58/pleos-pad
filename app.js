@@ -1,5 +1,8 @@
 /* =====================================================================
-   플레오스 패드 — Pleos Connect 감성 독립판 (1차)
+   플레오스 패드 — Pleos Connect 감성 독립판 (2차 · v2)
+   - 홈: 실시간 미니 다크 지도 + 시계·속도계·상담 메모, 큰 원터치 버튼
+   - 라라 음성 비서: 음성 검색(Web Speech API) + 한국어 음성 안내(TTS)
+   - 기본 길안내 앱 기억(localStorage) · TMAP SDK 로딩 진단/REST 독립 동작
    모든 데이터는 이 기기 브라우저 localStorage에만 저장됩니다.
    ===================================================================== */
 (function () {
@@ -55,7 +58,7 @@
   function defaultState() {
     return {
       version: 1,
-      settings: { theme: 'dark', tmapKey: '', provider: 'tmap', traffic: false },
+      settings: { theme: 'dark', tmapKey: '', provider: 'tmap', traffic: false, tts: true },
       memos: [],
       favorites: defaultFavorites(),
       recents: [],
@@ -78,6 +81,17 @@
   }
 
   function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
+
+  // 한국어 조사 고르기: 받침이 있으면 withBatchim, 없으면 withoutBatchim
+  function josa(word, withBatchim, withoutBatchim) {
+    const s = String(word == null ? '' : word).trim();
+    if (!s) return withoutBatchim;
+    const ch = s.charCodeAt(s.length - 1);
+    if (ch < 0xAC00 || ch > 0xD7A3) return withoutBatchim;
+    return ((ch - 0xAC00) % 28) > 0 ? withBatchim : withoutBatchim;
+  }
+  // '으로/로' 조사 붙이기 (예: 티맵으로, 네이버지도로)
+  const withRo = (word) => `${word}${josa(word, '으로', '로')}`;
 
   function haversineKm(a, b) {
     const R = 6371, rad = Math.PI / 180;
@@ -136,6 +150,8 @@
       out.settings.tmapKey = typeof s.tmapKey === 'string' ? s.tmapKey : '';
       out.settings.provider = PROVIDERS[s.provider] ? s.provider : 'tmap';
       out.settings.traffic = !!s.traffic;
+      // v2: 라라 음성 안내(TTS) — 저장값이 없으면 기본 켜짐
+      out.settings.tts = s.tts === undefined || s.tts === null ? true : !!s.tts;
     }
     if (Array.isArray(raw.memos)) {
       out.memos = raw.memos.filter((m) => m && typeof m === 'object').map((m) => ({
@@ -354,6 +370,10 @@
       renderStats();
     } else if (tab === 'memo') {
       renderMemos();
+    } else if (tab === 'home') {
+      // v2: 홈 미니 지도 — 숨겨진 동안엔 크기를 못 재므로 홈으로 올 때 초기화/리사이즈
+      if (!miniState.initialized || miniState.stale) initMiniMap();
+      else scheduleMiniResize();
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
@@ -519,7 +539,7 @@
     }
     if (!mapState.initialized) { setTab('nav'); await wait(60); }
     if (Number.isFinite(r.lat) && Number.isFinite(r.lng) && r.lat !== null && r.lng !== null) {
-      selectDestination({ name: r.name, address: r.address, lat: r.lat, lng: r.lng });
+      selectDestination({ name: r.name, address: r.address, lat: r.lat, lng: r.lng }, { skipSpeak: true });
       launchGuidance();
       return;
     }
@@ -531,7 +551,7 @@
       return;
     }
     fav.lat = g.lat; fav.lng = g.lng; saveState();
-    selectDestination({ name: fav.label || g.name || r.name, address: r.address, lat: g.lat, lng: g.lng });
+    selectDestination({ name: fav.label || g.name || r.name, address: r.address, lat: g.lat, lng: g.lng }, { skipSpeak: true });
     launchGuidance();
   }
 
@@ -623,6 +643,7 @@
     $('#memoName').value = ''; $('#memoCar').value = ''; $('#memoTime').value = ''; $('#memoText').value = '';
     renderMemos();
     showToast('상담 메모를 저장했어요. 기기에 자동 저장됐어요.');
+    speak('상담 메모에 저장했습니다.');
     $('#memoName').focus();
   }
 
@@ -705,6 +726,359 @@
     state.memos = [];
     saveState(); renderMemos();
     showToast('상담 메모를 모두 지웠어요.');
+  }
+
+  /* ============================== 라라 음성 비서 (음성 검색 · TTS) ============================== */
+
+  // --- 음성 안내(TTS, window.speechSynthesis · 무료) ---
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  function speechSupported() { return !!SpeechRec; }
+  function ttsSupported() { return typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined'; }
+
+  let koVoice = null;
+  function pickKoVoice() {
+    if (!ttsSupported()) return null;
+    try {
+      const vs = window.speechSynthesis.getVoices() || [];
+      if (!vs.length) return null;
+      if (koVoice && vs.indexOf(koVoice) !== -1) return koVoice;
+      koVoice = vs.find((v) => /^ko([-_]|$)/i.test(v.lang) && /female|여성|유나|지민|선희|heami|yuna/i.test(v.name))
+        || vs.find((v) => /^ko([-_]|$)/i.test(v.lang)) || null;
+      return koVoice;
+    } catch (e) { return null; }
+  }
+  if (ttsSupported()) {
+    try { window.speechSynthesis.addEventListener('voiceschanged', () => { koVoice = null; pickKoVoice(); }); } catch (e) {}
+  }
+
+  function speak(text) {
+    if (state.settings.tts === false) return false;
+    if (!ttsSupported() || !text) return false;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new window.SpeechSynthesisUtterance(String(text));
+      u.lang = 'ko-KR'; u.rate = 1.04; u.pitch = 1; u.volume = 1;
+      const v = pickKoVoice(); if (v) u.voice = v;
+      window.speechSynthesis.speak(u);
+      return true;
+    } catch (e) { return false; }
+  }
+  function stopSpeaking() {
+    try { if (ttsSupported()) window.speechSynthesis.cancel(); } catch (e) {}
+  }
+
+  function updateTtsUI() {
+    const on = state.settings.tts !== false;
+    $$('[data-tts-toggle]').forEach((sw) => sw.setAttribute('aria-checked', String(on)));
+    const st = $('#guideTtsState');
+    if (st) st.textContent = on ? '켜짐' : '꺼짐';
+    const test = $('#guideTtsTest');
+    if (test) test.disabled = !on || !ttsSupported();
+    const hint = $('#guideTtsHint');
+    if (hint) {
+      hint.textContent = !ttsSupported()
+        ? '이 브라우저는 음성 합성(TTS)을 지원하지 않아요.'
+        : (on ? '목적지 선택·길안내 시작·상담 메모 저장 때 짧게 말해줘요. (한국어 · 기본 켜짐)' : '음성 안내가 꺼져 있어요. 켜면 목적지 선택·길안내 시작·메모 저장을 말로 알려줘요.');
+    }
+  }
+
+  function setTts(on, opts) {
+    const o = opts || {};
+    const next = !!on;
+    const changed = (state.settings.tts !== false) !== next;
+    state.settings.tts = next;
+    saveState();
+    updateTtsUI();
+    if (!next) stopSpeaking();
+    if (o.announce || changed) {
+      showToast(next ? '라라 음성 안내를 켰어요.' : '라라 음성 안내를 껐어요.');
+      if (next && o.announce) speak('라라 음성 안내를 켰습니다.');
+    }
+  }
+
+  // --- 음성 인식 (Web Speech API, 무료 · API 키 불필요) ---
+  const voice = { rec: null, listening: false, source: '', cancelled: false, finalText: '' };
+
+  function setListeningUI(on, interim) {
+    document.body.classList.toggle('is-listening', !!on);
+    $$('[data-voice]').forEach((b) => {
+      const isThis = !!on && b.dataset.voice === voice.source;
+      b.classList.toggle('is-listening', isThis);
+      b.setAttribute('aria-pressed', String(isThis));
+    });
+    const hud = $('#voiceHud'); if (hud) hud.hidden = !on;
+    const text = $('#voiceHudText');
+    if (text) text.textContent = on ? (interim ? `“${interim}”` : '말씀해 주세요 · 예: “근처 주유소”, “어등대리점”, “메모 홍길동 상담”') : '';
+    const hs = $('#homeVoiceStrong'); if (hs) hs.textContent = on ? '라라가 듣고 있어요…' : '라라 음성 검색';
+    const hsub = $('#homeVoiceSub'); if (hsub) hsub.textContent = on ? (interim || '말씀해 주세요…') : '“근처 주유소” · “어등대리점” · “메모 홍길동 상담”';
+    const nav = $('#navVoiceBtn');
+    if (nav) {
+      nav.title = on ? '라라가 듣고 있어요…' : '라라 음성 검색 (누르고 말하세요)';
+      nav.setAttribute('aria-label', on ? '라라가 듣고 있어요… 음성 검색 중' : '라라 음성 검색');
+    }
+  }
+
+  function cancelVoice() {
+    voice.cancelled = true;
+    try { if (voice.rec) voice.rec.abort(); } catch (e) {}
+    voice.listening = false; voice.rec = null;
+    setListeningUI(false, '');
+  }
+
+  function startVoice(source) {
+    if (!speechSupported()) {
+      showToast('이 브라우저는 음성 인식을 지원하지 않아요. 크롬·엣지·삼성 인터넷에서 쓸 수 있어요. (검색창에 직접 입력해도 돼요)', { warn: true, ms: 4200 });
+      return;
+    }
+    if (voice.listening) { cancelVoice(); return; }
+    stopSpeaking();
+    let rec;
+    try { rec = new SpeechRec(); } catch (e) {
+      showToast('음성 인식을 시작하지 못했어요. 잠시 후 다시 눌러 주세요.', { warn: true });
+      return;
+    }
+    voice.rec = rec; voice.source = source || ''; voice.listening = true; voice.cancelled = false; voice.finalText = '';
+    let settled = false; let finalText = ''; let lastShown = '';
+    const finishUI = () => { voice.listening = false; if (voice.rec === rec) voice.rec = null; setListeningUI(false, ''); };
+    try { rec.lang = 'ko-KR'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1; } catch (e) {}
+    rec.onstart = () => { if (!voice.cancelled) setListeningUI(true, ''); };
+    rec.onresult = (ev) => {
+      let interim = '', fin = '';
+      try {
+        const start = typeof ev.resultIndex === 'number' ? ev.resultIndex : 0;
+        for (let i = start; i < ev.results.length; i++) {
+          const r = ev.results[i]; const t = r && r[0] ? String(r[0].transcript || '') : '';
+          if (r && r.isFinal) fin += t; else interim += t;
+        }
+      } catch (e) {}
+      const shown = (fin || interim).trim();
+      if (shown) { lastShown = shown; setListeningUI(true, shown); }
+      if (fin.trim()) { finalText = fin.trim(); try { rec.stop(); } catch (e) {} }
+    };
+    rec.onerror = (ev) => {
+      if (settled) return; settled = true;
+      finishUI();
+      const code = ev && ev.error ? ev.error : '';
+      if (code === 'aborted' || voice.cancelled) { voice.cancelled = false; return; }
+      let msg = '음성 인식에 문제가 생겼어요. 다시 시도해 주세요.';
+      if (code === 'not-allowed' || code === 'service-not-allowed') msg = '마이크 권한이 거부됐어요. 주소창 왼쪽의 마이크 아이콘에서 ‘허용’으로 바꾼 뒤 다시 눌러 주세요.';
+      else if (code === 'no-speech') msg = '라라가 잘 듣지 못했어요. 마이크를 누르고 조금 더 가까이서 말해 주세요.';
+      else if (code === 'audio-capture') msg = '마이크를 찾을 수 없어요. 마이크가 연결돼 있는지 확인해 주세요.';
+      else if (code === 'network') msg = '음성 인식 서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.';
+      else if (code === 'language-not-supported') msg = '이 브라우저에서는 한국어 음성 인식을 지원하지 않아요.';
+      showToast(msg, { warn: true, ms: 4200 });
+    };
+    rec.onend = () => {
+      if (settled) return; settled = true;
+      finishUI();
+      if (voice.cancelled) { voice.cancelled = false; return; }
+      const text = (finalText || voice.finalText || lastShown || '').trim();
+      voice.finalText = '';
+      if (!text) { showToast('라라가 듣지 못했어요. 마이크를 누르고 다시 말씀해 주세요.', { warn: true, ms: 3200 }); return; }
+      handleVoiceCommand(text);
+    };
+    setListeningUI(true, '');
+    try { rec.start(); } catch (e) {
+      settled = true;
+      if (voice.rec === rec) voice.rec = null;
+      voice.listening = false;
+      setListeningUI(false, '');
+      showToast('음성 인식을 시작하지 못했어요. 잠시 후 다시 눌러 주세요.', { warn: true });
+    }
+  }
+
+  // --- 음성 명령 파싱 (라라 호출어 제거 → 메모 / 주변 / 자주 가는 곳 / 목적지 검색) ---
+  const VOICE_WAKE_RE = /^\s*(?:헤이\s+|hey\s+)?(?:라라(?:야|아|님|씨)\s*|라라(?=\s|$|[,!.?~…-]))[\s,!.?~…-]*/i;
+
+  function compactKo(s) {
+    return String(s || '').replace(/[\s,!.?~…"'“”‘’·:;\-]/g, '');
+  }
+
+  function cleanMemoContent(s) {
+    let t = String(s || '').trim().replace(/^[:：,\-]\s*/, '');
+    t = t.replace(/\s*(?:라고|이라고)?\s*(?:적어\s*줘|적어|저장해\s*줘|저장해|저장|남겨\s*줘|남겨|기록해\s*줘|기록해|해\s*줘|해놔|해둬|해)$/, '').trim();
+    t = t.replace(/^(?:좀|하나\s*만|하나)\s+/, '').trim();
+    return t;
+  }
+
+  function parseMemoIntent(q) {
+    const t = String(q || '').trim();
+    if (/^(?:상담\s*)?메모(?:\s*(?:해\s*줘|해|해놔|해둬|저장해?\s*줘?|남겨\s*줘?|적어\s*줘?|기록해?\s*줘?))?$/.test(t)) return '';
+    let m = t.match(/^(?:상담\s*메모|메모)(?:\s*[:：,\-]\s*|\s+)(.+)$/);
+    if (m) return cleanMemoContent(m[1]);
+    m = t.match(/^(.+?)\s*(?:상담\s*)?메모\s*(?:해\s*줘|해|해놔|해둬|저장해\s*줘|저장|남겨\s*줘|남겨|적어\s*줘|적어|기록해\s*줘|기록해)?$/);
+    if (m) return cleanMemoContent(m[1]);
+    return null;
+  }
+
+  function detectNearbyIntent(q) {
+    const rules = [
+      ['ev', /(?:전기\s*차?|급속|완속|전기)?\s*충전\s*소?|전기\s*차|충전기/],
+      ['fuel', /주유\s*소|주유|기름\s*(?:넣|주)|주입/],
+      ['service', /서비스\s*센?터|정비\s*소|정비\s*센?터|카\s*센?터|블루핸즈|수리/],
+      ['parking', /주차\s*장|주차/],
+      ['cafe', /카페|커피/],
+      ['food', /맛집|식당|밥집|음식점|점심|저녁|아침/],
+      ['store', /편의점|편의\s*점/]
+    ];
+    const t = String(q || '').replace(/[?!.,~]/g, ' ').replace(/\s+/g, ' ').trim();
+    for (const [kind, re] of rules) {
+      if (!re.test(t)) continue;
+      let rest = t.replace(re, ' ');
+      rest = rest.replace(/(?:근처|주변|가까운|가까이|근방|제일|가장|좀|여기|현재|우리|찾아\s*줘|찾아|보여\s*줘|보여|알려\s*줘|알려|검색\s*해\s*줘|검색해|검색|열어\s*줘|열어|해\s*줘|해|줘|갈래|가자|가\s*줘|데려가\s*줘|으로|로|에\s*있는|있는|어디\s*있어|어디|있어|에)/g, ' ');
+      rest = rest.replace(/[\s,!.?~]/g, '');
+      if (rest.length === 0) return kind;
+    }
+    return null;
+  }
+
+  function detectFavoriteIntent(q) {
+    const t = compactKo(q);
+    if (!t) return null;
+    const suffixes = ['으로가줘', '로가줘', '으로가자', '로가자', '으로가', '로가', '가줘', '가자', '갈래', '출발', '길안내해줘', '길안내시작', '길안내', '안내해줘', '안내시작', '안내', '데려다줘', '데려가줘', '이동', '선택', '골라줘', '골라', '찾아줘', '보여줘', '열어줘', '열어', '으로', '로', '에', '까지', '가', '해줘'].sort((a, b) => b.length - a.length);
+    let core = t;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const suf of suffixes) {
+        if (core.length > suf.length && core.endsWith(suf)) { core = core.slice(0, -suf.length); changed = true; break; }
+      }
+    }
+    for (const fav of state.favorites) {
+      const names = [fav.label];
+      if (fav.slot === 'dealer') names.push('어등대리점', '현대자동차어등대리점', '현대어등대리점', '어등', '대리점', '전시장', '매장');
+      for (const n of names) {
+        const c = compactKo(n);
+        if (c && core === c) return fav;
+      }
+    }
+    return null;
+  }
+
+  function addMemoFromVoice(content) {
+    const text = String(content || '').trim().slice(0, 500);
+    if (!text) return;
+    const memo = { id: 'm-' + uid(), name: '', car: '', time: '', text, done: false, createdAt: Date.now() };
+    state.memos.unshift(memo);
+    saveState();
+    renderMemos();
+    showToast(`라라: 상담 메모에 저장했어요 — “${text.length > 40 ? text.slice(0, 40) + '…' : text}”`, { ms: 3000 });
+    speak('상담 메모에 저장했습니다.');
+  }
+
+  async function handleVoiceCommand(raw) {
+    const original = String(raw || '').trim();
+    if (!original) { showToast('라라가 듣지 못했어요. 마이크를 누르고 다시 말해 주세요.', { warn: true }); return; }
+    const q = original.replace(VOICE_WAKE_RE, '').replace(/\s+/g, ' ').trim().replace(/[.?!]+$/, '');
+    if (!q) {
+      showToast('라라예요. 뒤에 할 일을 말해 주세요. 예: “라라야 근처 주유소”', { ms: 3600 });
+      speak('무엇을 도와드릴까요?');
+      return;
+    }
+    // 1) 상담 메모
+    const memo = parseMemoIntent(q);
+    if (memo !== null) {
+      if (!memo) {
+        showToast('메모할 내용을 함께 말해 주세요. 예: “라라 메모 홍길동 상담”', { warn: true, ms: 3600 });
+        speak('메모할 내용을 말해 주세요.');
+        return;
+      }
+      addMemoFromVoice(memo);
+      return;
+    }
+    // 2) 주변 검색
+    const kind = detectNearbyIntent(q);
+    if (kind && NEARBY[kind]) {
+      const cfg = NEARBY[kind];
+      showToast(`라라가 들었어요: “${original}” → 주변 ${cfg.label} 검색`);
+      setTab('nav'); ensureMapReady(); scheduleMapResize();
+      await wait(380);
+      await doNearby(kind, { voice: true });
+      return;
+    }
+    // 3) 자주 가는 곳 (집·회사·전시장/어등대리점)
+    const fav = detectFavoriteIntent(q);
+    if (fav) {
+      showToast(`라라가 들었어요: “${original}” → ${fav.label}`);
+      if (!mapState.initialized) { setTab('nav'); ensureMapReady(); scheduleMapResize(); await wait(320); }
+      await favGo(fav.id);
+      return;
+    }
+    // 4) 그 밖의 장소·주소 → 목적지 검색
+    showToast(`라라가 들었어요: “${original}” → 목적지 검색`);
+    setTab('nav'); ensureMapReady(); scheduleMapResize();
+    const input = $('#destInput');
+    if (input) { input.value = q; const sc = $('#searchClear'); if (sc) sc.hidden = false; }
+    await wait(380);
+    speak('장소를 찾아볼게요.');
+    await doSearch(q, { voice: true });
+  }
+
+  /* ============================== 빠른 액션 · 기본 내비 기억 ============================== */
+
+  async function gotoTab(tab) {
+    setTab(tab);
+    if (tab === 'nav') { ensureMapReady(); scheduleMapResize(); }
+    await wait(380);
+  }
+
+  async function quickDealer() {
+    await gotoTab('nav');
+    const fav = state.favorites.find((f) => f.slot === 'dealer');
+    if (fav) return favGo(fav.id);
+    selectDestination({ name: DEALER.name, address: DEALER.address, lat: DEALER.lat, lng: DEALER.lng }, { skipSpeak: true });
+    launchGuidance();
+  }
+
+  async function quickNearby(kind) {
+    if (!NEARBY[kind]) return;
+    await gotoTab('nav');
+    await doNearby(kind);
+  }
+
+  // 기본 길안내 앱(localStorage의 state.settings.provider)을 화면 곳곳에 반영
+  function updateProviderUI() {
+    const p = PROVIDERS[state.settings.provider] ? state.settings.provider : 'tmap';
+    const name = PROVIDERS[p].name;
+    $$('#providerGroup .seg-btn').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.provider === p)));
+    const label = $('#startNavLabel');
+    if (label) label.textContent = `${withRo(name)} 길안내 시작`;
+    const hint = $('#providerHint');
+    if (hint) hint.innerHTML = `기본 내비: <strong>${esc(name)}</strong> · 한 번 고르면 이 기기에 기억돼요.`;
+    const badge = $('#navDefaultBadge');
+    if (badge) badge.textContent = `기본 ${name}`;
+  }
+
+  // --- TMAP REST 검색 테스트 (지도 SDK와 무관하게 검색 API 확인) ---
+  async function testTmapRest() {
+    const key = tmapKey();
+    const out = $('#guideRestResult');
+    if (!key) {
+      if (out) out.textContent = 'TMAP AppKey를 먼저 저장해 주세요.';
+      showToast('TMAP AppKey를 먼저 저장해 주세요.', { warn: true });
+      return;
+    }
+    const btn = $('#guideRestTest');
+    if (btn) btn.classList.add('is-busy');
+    if (out) out.textContent = 'TMAP REST 검색 중… (검색어: 무진대로 236)';
+    try {
+      const list = await searchTmapPoi('무진대로 236', { count: 3 });
+      const now = new Date();
+      if (list && list.length) {
+        const first = list[0];
+        if (out) out.textContent = `✅ REST 검색 성공 (${fmtClock24(now)}:${two(now.getSeconds())}) · ${list.length}곳 · 첫 결과: ${first.name}${first.address ? ' — ' + first.address : ''} · 지도 SDK와 별개로 동작`;
+        showToast('TMAP REST 검색이 정상 동작해요.');
+      } else {
+        if (out) out.textContent = `⚠️ REST 응답은 왔지만 결과가 비어 있어요 (${fmtClock24(now)}:${two(now.getSeconds())}).`;
+      }
+    } catch (e) {
+      const now = new Date();
+      const code = e && e.status ? `HTTP ${e.status}` : '네트워크 오류';
+      if (out) out.textContent = `❌ REST 검색 실패 (${fmtClock24(now)}:${two(now.getSeconds())}) · ${code} — 키 권한·무료 상품 신청·도메인 등록을 확인하세요.`;
+      showToast(`TMAP REST 검색 실패 (${code})`, { warn: true, ms: 3600 });
+    } finally {
+      if (btn) btn.classList.remove('is-busy');
+    }
   }
 
   /* ============================== 빠른 앱 런처 ============================== */
@@ -873,7 +1247,7 @@
     const r = state.recents.find((x) => x.id === id);
     if (!r) return;
     if (!mapState.initialized) { setTab('nav'); ensureMapReady(); }
-    selectDestination({ name: r.name, address: r.address, lat: r.lat, lng: r.lng });
+    selectDestination({ name: r.name, address: r.address, lat: r.lat, lng: r.lng }, { skipSpeak: true });
     launchGuidance();
   }
 
@@ -909,6 +1283,10 @@
     trafficTimer: null,
     trafficLastAt: 0,
     tmapStatus: 'pending', // 'pending' | 'ok' | 'failed' | 'none'
+    tmapFailStage: '',   // v2: 실패 단계 (script_error/timeout/sub_script_error/sub_timeout/sdk_missing/map_create_error/render_failed)
+    tmapFailCode: '',    // v2: 화면에 보여줄 진단 코드 (예: render_failed(2304ms))
+    tmapFailDetail: '',
+    tmapRenderMs: 0,
     lastPos: null,
     resizeTimer: null
   };
@@ -995,23 +1373,135 @@
     if (state.settings.traffic && state.settings.tmapKey.trim()) scheduleTrafficRefresh(100, true);
   }
 
+  /* ---------- TMAP SDK v2 로더 (document.write 차단 대응 + 단계별 진단) ----------
+     TMAP jsv2 로더는 실행 중 document.write("<script src='https://topopentileN.tmap.co.kr/scriptSDKV2/tmapjs2.min.js?...'>")로
+     본체 스크립트를 끼워 넣습니다. 그런데 <script>를 동적으로(async) 붙이면 브라우저가 그 document.write를 무시하기 때문에
+     window.Tmapv2 껍데기만 생기고 Tmapv2.Map 은 없습니다. → 로더가 실행되는 동안에만 document.write를 가로채,
+     쓰려던 본체 스크립트 주소를 뽑아 직접 DOM으로 붙입니다. */
+  const TMAP_LOADER_TIMEOUT = 10000;
+  const TMAP_SUB_TIMEOUT = 10000;
+  const TMAP_READY_WAIT = 4000;
+
+  const tmapDiag = { stage: 'idle', detail: '', subs: 0, captured: false, renderMs: 0, at: 0 };
+  function setTmapDiag(stage, detail) {
+    tmapDiag.stage = stage;
+    tmapDiag.detail = detail == null ? '' : String(detail);
+    tmapDiag.at = Date.now();
+  }
+  function tmapFail(code, stage, detail) {
+    const err = new Error(code);
+    err.stage = stage || code;
+    err.code = code;
+    err.detail = detail || '';
+    return err;
+  }
+  function extractScriptSrcs(html) {
+    const out = [];
+    const re = /<script[^>]*\ssrc\s*=\s*(['\"])(.*?)\1[^>]*>/gi;
+    let m;
+    while ((m = re.exec(String(html || '')))) { if (m[2]) out.push(m[2]); }
+    return out;
+  }
+  function appendTmapScript(src, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.setAttribute('data-tmap-sdk', 'sub');
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return; done = true;
+        try { s.remove(); } catch (e) {}
+        reject(tmapFail('sub_timeout', 'sub_timeout', `${Math.round((timeoutMs || TMAP_SUB_TIMEOUT) / 1000)}s 안에 응답 없음 · ${src}`));
+      }, timeoutMs || TMAP_SUB_TIMEOUT);
+      s.async = false;
+      s.onload = () => { if (done) return; done = true; clearTimeout(timer); resolve(src); };
+      s.onerror = () => { if (done) return; done = true; clearTimeout(timer); try { s.remove(); } catch (e) {} reject(tmapFail('sub_script_error', 'sub_script_error', src)); };
+      s.src = src;
+      document.head.appendChild(s);
+    });
+  }
+  async function waitForTmapMap(maxMs) {
+    const t0 = performance.now();
+    while (performance.now() - t0 < maxMs) {
+      if (window.Tmapv2 && typeof window.Tmapv2.Map === 'function') return true;
+      await wait(120);
+    }
+    return !!(window.Tmapv2 && typeof window.Tmapv2.Map === 'function');
+  }
+  function tmapSdkReady() { return !!(window.Tmapv2 && typeof window.Tmapv2.Map === 'function'); }
+  function ensureTmapSdk(key) {
+    if (tmapSdkReady()) return Promise.resolve();
+    return loadTmapSdk(key);
+  }
+
   let tmapSdkLoading = null; // { key, promise }
   function loadTmapSdk(key) {
+    if (tmapSdkReady()) return Promise.resolve();
     if (tmapSdkLoading && tmapSdkLoading.key === key) return tmapSdkLoading.promise;
+    // 이전에 붙인 TMAP 스크립트 정리
+    $$('script[data-tmap-sdk]').forEach((el) => { try { el.remove(); } catch (e) {} });
+
     const promise = new Promise((resolve, reject) => {
       const src = 'https://apis.openapi.sk.com/tmap/jsv2?version=1&appKey=' + encodeURIComponent(key);
       const script = document.createElement('script');
-      let done = false;
-      const finish = (ok, err) => {
-        if (done) return; done = true;
-        clearTimeout(timer);
-        if (!ok) { try { script.remove(); } catch (e) {} delete window.Tmapv2; }
-        ok ? resolve() : reject(err || new Error('tmap_sdk_load_failed'));
+      script.setAttribute('data-tmap-sdk', 'loader');
+      let settled = false;
+      let writeBuf = '';
+      let wrote = false;
+      const origWrite = document.write;
+      const origWriteln = document.writeln;
+      const shimWrite = function () { wrote = true; writeBuf += Array.prototype.join.call(arguments, ''); };
+      const shimWriteln = function () { wrote = true; writeBuf += Array.prototype.join.call(arguments, '') + '\n'; };
+      const restoreWrite = () => {
+        try { if (document.write === shimWrite) document.write = origWrite; } catch (e) {}
+        try { if (document.writeln === shimWriteln) document.writeln = origWriteln; } catch (e) {}
       };
-      const timer = setTimeout(() => finish(false, new Error('timeout')), 9000);
-      script.src = src; script.async = true;
-      script.onload = () => finish(!!(window.Tmapv2 && window.Tmapv2.Map));
-      script.onerror = () => finish(false, new Error('script_error'));
+      const fail = (err) => {
+        if (settled) return; settled = true;
+        clearTimeout(timer);
+        restoreWrite();
+        try { script.remove(); } catch (e) {}
+        // 로더가 남긴 껍데기(Tmapv2 네임스페이스만 있고 Map이 없는 상태)는 지워 다음 재시도가 깨끗하게 시작되게
+        if (!tmapSdkReady()) { try { delete window.Tmapv2; } catch (e) { window.Tmapv2 = undefined; } }
+        tmapDiag.captured = !!wrote;
+        tmapDiag.subs = extractScriptSrcs(writeBuf).length;
+        setTmapDiag(err.stage || 'sdk_missing', err.detail || err.code || '');
+        reject(err);
+      };
+      const timer = setTimeout(() => fail(tmapFail('timeout', 'timeout', `${TMAP_LOADER_TIMEOUT / 1000}초 안에 로더 응답 없음`)), TMAP_LOADER_TIMEOUT);
+      // document.write 가로채기 (재정의가 막히는 브라우저면 그대로 두고 아래 DOM 폴링에 맡김)
+      try { document.write = shimWrite; document.writeln = shimWriteln; } catch (e) {}
+      script.async = true;
+      script.onerror = () => fail(tmapFail('script_error', 'script_error', 'jsv2 로더 응답 없음 (네트워크·광고 차단·키 오류 403 등)'));
+      script.onload = async () => {
+        if (settled) return;
+        restoreWrite();
+        try {
+          const subs = extractScriptSrcs(writeBuf);
+          tmapDiag.captured = !!wrote;
+          tmapDiag.subs = subs.length;
+          setTmapDiag(subs.length ? 'sub_loading' : 'loader_ok', wrote ? `document.write 가로채기 성공 · 하위 스크립트 ${subs.length}개` : 'document.write 호출 없음');
+          for (const u of subs) {
+            if (settled) return;
+            await appendTmapScript(u, TMAP_SUB_TIMEOUT);
+          }
+          if (settled) return;
+          const ok = await waitForTmapMap(subs.length ? TMAP_READY_WAIT : 1200);
+          if (settled) return;
+          if (!ok) {
+            const detail = subs.length
+              ? `하위 스크립트 ${subs.length}개 로드 후에도 Tmapv2.Map 없음`
+              : (wrote ? 'document.write를 가로챘지만 스크립트 주소가 없음' : 'document.write를 가로채지 못함(브라우저 차단 의심)');
+            fail(tmapFail('sdk_missing', 'sdk_missing', detail));
+            return;
+          }
+          settled = true; clearTimeout(timer);
+          setTmapDiag('sdk_ready', `Tmapv2.Map 준비됨 · 하위 스크립트 ${subs.length}개`);
+          resolve();
+        } catch (e) {
+          fail(e && e.stage ? e : tmapFail('sub_script_error', 'sub_script_error', (e && e.message) || ''));
+        }
+      };
+      script.src = src;
       document.head.appendChild(script);
     });
     tmapSdkLoading = { key, promise };
@@ -1019,37 +1509,58 @@
     return promise;
   }
 
+  async function waitForTmapRender(token, elId, maxMs) {
+    const t0 = performance.now();
+    while (true) {
+      if (token !== mapState.token) return { ok: false, aborted: true, ms: Math.round(performance.now() - t0) };
+      const el = document.getElementById(elId);
+      if (el && el.firstElementChild) return { ok: true, ms: Math.round(performance.now() - t0) };
+      const ms = Math.round(performance.now() - t0);
+      if (ms >= maxMs) return { ok: false, aborted: false, ms };
+      await wait(120);
+    }
+  }
+
   async function tryTmap(key) {
     const token = mapState.token;
     mapState.tmapStatus = 'pending';
+    mapState.tmapFailStage = ''; mapState.tmapFailCode = ''; mapState.tmapFailDetail = '';
+    setTmapDiag('loader', 'jsv2 로더 요청 중');
     refreshModeUI();
     initLeaflet('base', 'TMAP 연결 확인 중…');
     setMapStatus('base', 'TMAP 연결 확인 중… (잠시만 기다려 주세요)');
     try {
       await loadTmapSdk(key);
       if (token !== mapState.token) return;
-      if (!window.Tmapv2 || !window.Tmapv2.Map) throw new Error('sdk_missing');
+      if (!tmapSdkReady()) throw tmapFail('sdk_missing', 'sdk_missing', 'Tmapv2.Map 없음');
       // Leaflet 제거 후 TMAP 지도 생성
       destroyLeaflet();
       destroyTmap();
       freshMapEl();
       const center = currentDest ? { lat: currentDest.lat, lng: currentDest.lng } : (mapState.lastPos || DEFAULT_VIEW);
-      const tmap = new window.Tmapv2.Map('map', {
-        center: new window.Tmapv2.LatLng(center.lat, center.lng),
-        width: '100%',
-        height: '100%',
-        zoom: 16,
-        zoomControl: true,
-        scrollwheel: true
-      });
+      let tmap;
+      try {
+        tmap = new window.Tmapv2.Map('map', {
+          center: new window.Tmapv2.LatLng(center.lat, center.lng),
+          width: '100%',
+          height: '100%',
+          zoom: 16,
+          zoomControl: true,
+          scrollwheel: true
+        });
+      } catch (e) {
+        throw tmapFail('map_create_error', 'map_create_error', (e && e.message ? String(e.message) : '지도 생성 예외').slice(0, 90));
+      }
       if (token !== mapState.token) { try { tmap.setMap && tmap.setMap(null); } catch (e) {} return; }
       mapState.tmap = tmap;
       mapState.engine = 'tmap';
-      await wait(500);
-      if (token !== mapState.token) return;
-      const el = document.getElementById('map');
-      if (!el || !el.firstElementChild) throw new Error('render_failed');
+      // v2: 500ms 고정 대기 → 2.5초까지 120ms 간격 폴링 (느린 모바일·네트워크에서 render_failed 오탐 방지)
+      const rendered = await waitForTmapRender(token, 'map', 2500);
+      if (rendered.aborted) return;
+      if (!rendered.ok) throw tmapFail(`render_failed(${rendered.ms}ms)`, 'render_failed', `2.5초 폴링 후에도 지도 DOM이 그려지지 않음 (${rendered.ms}ms)`);
       mapState.tmapStatus = 'ok';
+      mapState.tmapRenderMs = rendered.ms;
+      setTmapDiag('ok', `render ${rendered.ms}ms · TMAP 지도 연결 완료`);
       setMapStatus('tmap', 'TMAP 지도 연결됨 · 실시간 교통정보·주변 카테고리 검색·자동차 경로 요약 사용 가능');
       refreshModeUI();
       if (currentDest) placeMarker(currentDest);
@@ -1062,8 +1573,15 @@
       mapState.tmapStatus = 'failed';
       mapState.tmap = null;
       mapState.engine = 'leaflet';
-      if (!mapState.leaflet) initLeaflet('fallback', 'TMAP 키를 확인할 수 없어 기본 지도로 표시하고 있어요. 안내 탭에서 AppKey를 확인해 주세요.');
-      else setMapStatus('fallback', 'TMAP 연결에 실패해 기본 지도로 표시하고 있어요. 안내 탭에서 AppKey를 확인해 주세요.');
+      mapState.tmapFailStage = (err && err.stage) ? err.stage : 'unknown';
+      mapState.tmapFailCode = (err && err.code) ? err.code : ((err && err.message) || 'unknown');
+      mapState.tmapFailDetail = (err && err.detail) ? err.detail : '';
+      if (tmapDiag.stage === 'loader' || tmapDiag.stage === 'sdk_ready' || !tmapDiag.stage) {
+        setTmapDiag(mapState.tmapFailStage, mapState.tmapFailDetail || mapState.tmapFailCode);
+      }
+      const brief = mapState.tmapFailCode;
+      if (!mapState.leaflet) initLeaflet('fallback', `TMAP 연결 실패(${brief}) · 기본 지도로 표시하고 있어요. 안내 탭에서 진단 코드를 확인해 주세요.`);
+      else setMapStatus('fallback', `TMAP 연결 실패(${brief}) · 기본 지도로 표시하고 있어요. 안내 탭에서 진단 코드를 확인해 주세요.`);
       refreshModeUI();
       if (state.settings.traffic) { state.settings.traffic = false; saveState(); updateTrafficBtn(); }
     }
@@ -1133,6 +1651,200 @@
       return 16;
     }
     return DEFAULT_VIEW.zoom;
+  }
+
+  /* ============================== 홈 실시간 미니 지도 ============================== */
+
+  const miniState = {
+    initialized: false, stale: false, token: 0, engine: 'none',
+    leaflet: null, tileLayer: null, markers: null,
+    tmap: null, tmapMarkers: [],
+    resizeTimer: null
+  };
+
+  function miniCenter() {
+    if (currentDest) return { lat: currentDest.lat, lng: currentDest.lng, zoom: 16 };
+    if (mapState.lastPos) return { lat: mapState.lastPos.lat, lng: mapState.lastPos.lng, zoom: 15 };
+    return { lat: DEFAULT_VIEW.lat, lng: DEFAULT_VIEW.lng, zoom: 15 };
+  }
+
+  function setMiniStatus(text) {
+    const el = $('#miniMapStatus');
+    if (el) el.textContent = text;
+  }
+
+  function freshMiniMapEl() {
+    const old = document.getElementById('miniMap');
+    if (!old) return null;
+    const fresh = document.createElement('div');
+    fresh.id = 'miniMap';
+    fresh.className = 'mini-map-canvas';
+    fresh.setAttribute('role', 'application');
+    fresh.setAttribute('aria-label', '실시간 미니 지도');
+    old.replaceWith(fresh);
+    return fresh;
+  }
+
+  function destroyMiniLeaflet() {
+    try { if (miniState.leaflet) miniState.leaflet.remove(); } catch (e) {}
+    miniState.leaflet = null; miniState.tileLayer = null; miniState.markers = null;
+  }
+  function destroyMiniTmap() {
+    try { (miniState.tmapMarkers || []).forEach((m) => { try { m.setMap(null); } catch (e) {} }); } catch (e) {}
+    miniState.tmapMarkers = [];
+    try { if (miniState.tmap && miniState.tmap.setMap) miniState.tmap.setMap(null); } catch (e) {}
+    miniState.tmap = null;
+  }
+
+  function drawMiniMarkers() {
+    const anchor = currentDest || { name: DEALER.name, address: DEALER.address, lat: DEALER.lat, lng: DEALER.lng };
+    if (miniState.engine === 'leaflet' && miniState.leaflet && miniState.markers) {
+      miniState.markers.clearLayers();
+      try {
+        const icon = L.divIcon({ className: 'pin-wrap', html: '<div class="pin-marker mini"></div>', iconSize: [28, 28], iconAnchor: [14, 27] });
+        L.marker([anchor.lat, anchor.lng], { icon, title: anchor.name || '' }).addTo(miniState.markers);
+        if (mapState.lastPos) {
+          const meIcon = L.divIcon({ className: 'pin-wrap', html: '<div class="me-marker mini"></div>', iconSize: [14, 14], iconAnchor: [7, 7] });
+          L.marker([mapState.lastPos.lat, mapState.lastPos.lng], { icon: meIcon, title: '내 위치' }).addTo(miniState.markers);
+        }
+      } catch (e) {}
+    } else if (miniState.engine === 'tmap' && miniState.tmap && window.Tmapv2 && window.Tmapv2.Marker) {
+      miniState.tmapMarkers.forEach((m) => { try { m.setMap(null); } catch (e) {} });
+      miniState.tmapMarkers = [];
+      try {
+        const mk = new window.Tmapv2.Marker({
+          position: new window.Tmapv2.LatLng(anchor.lat, anchor.lng),
+          icon: pinSvgDataUrl(), iconSize: new window.Tmapv2.Size(28, 34), title: anchor.name || '', map: miniState.tmap
+        });
+        miniState.tmapMarkers.push(mk);
+        if (mapState.lastPos) {
+          const me = new window.Tmapv2.Marker({
+            position: new window.Tmapv2.LatLng(mapState.lastPos.lat, mapState.lastPos.lng),
+            icon: meSvgDataUrl(), iconSize: new window.Tmapv2.Size(20, 20), title: '내 위치', map: miniState.tmap
+          });
+          miniState.tmapMarkers.push(me);
+        }
+      } catch (e) {}
+    }
+  }
+
+  function initMiniLeaflet(note) {
+    destroyMiniTmap(); destroyMiniLeaflet();
+    freshMiniMapEl();
+    miniState.engine = 'leaflet';
+    if (typeof L === 'undefined') { setMiniStatus('지도 라이브러리를 불러오지 못했어요.'); return; }
+    const c = miniCenter();
+    let map;
+    try {
+      map = L.map('miniMap', {
+        center: [c.lat, c.lng], zoom: c.zoom,
+        zoomControl: false, attributionControl: true,
+        scrollWheelZoom: false, dragging: true, tap: true
+      });
+    } catch (e) { setMiniStatus('미니 지도를 만들지 못했어요.'); return; }
+    miniState.leaflet = map;
+    miniState.markers = L.layerGroup().addTo(map);
+    miniState.tileLayer = L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(map);
+    drawMiniMarkers();
+    setTimeout(() => { try { map.invalidateSize(); } catch (e) {} }, 80);
+    setMiniStatus(note || '실시간 기본 지도(OSM 다크) · 끌어서 이동');
+  }
+
+  async function initMiniTmap(key, token) {
+    await ensureTmapSdk(key);
+    if (token !== miniState.token) return;
+    if (!tmapSdkReady()) throw tmapFail('sdk_missing', 'sdk_missing', 'Tmapv2.Map 없음');
+    destroyMiniLeaflet(); destroyMiniTmap(); freshMiniMapEl();
+    const c = miniCenter();
+    let tmap;
+    try {
+      tmap = new window.Tmapv2.Map('miniMap', {
+        center: new window.Tmapv2.LatLng(c.lat, c.lng),
+        width: '100%', height: '100%', zoom: c.zoom, zoomControl: false, scrollwheel: false
+      });
+    } catch (e) { throw tmapFail('map_create_error', 'map_create_error', (e && e.message ? String(e.message) : '').slice(0, 80)); }
+    if (token !== miniState.token) { try { tmap.setMap && tmap.setMap(null); } catch (e) {} return; }
+    miniState.tmap = tmap; miniState.engine = 'tmap';
+    // v2: 고정 150ms 대기 대신 2.5초까지 폴링 (느린 모바일·네트워크 오탐 방지)
+    const rendered = await waitForMiniRender(token, 2500);
+    if (rendered.aborted) return;
+    if (!rendered.ok) throw tmapFail(`render_failed(${rendered.ms}ms)`, 'render_failed', `2.5초 폴링 후에도 미니 지도 DOM 없음 (${rendered.ms}ms)`);
+    drawMiniMarkers();
+    setMiniStatus('TMAP 실시간 미니 지도 · 끌어서 이동');
+  }
+
+  async function waitForMiniRender(token, maxMs) {
+    const t0 = performance.now();
+    while (true) {
+      if (token !== miniState.token) return { ok: false, aborted: true, ms: Math.round(performance.now() - t0) };
+      const el = document.getElementById('miniMap');
+      if (el && el.firstElementChild) return { ok: true, ms: Math.round(performance.now() - t0) };
+      const ms = Math.round(performance.now() - t0);
+      if (ms >= maxMs) return { ok: false, aborted: false, ms };
+      await wait(120);
+    }
+  }
+
+  function initMiniMap() {
+    if (!document.getElementById('miniMap')) return;
+    miniState.initialized = true;
+    miniState.stale = false;
+    const token = ++miniState.token;
+    const key = state.settings.tmapKey.trim();
+    if (!key) { initMiniLeaflet(); return; }
+    // 키가 있으면 기본 지도(OSM 다크)를 먼저 보여주고, TMAP SDK가 준비되면 TMAP 지도로 바꿔 그린다.
+    initMiniLeaflet('TMAP 미니 지도 준비 중… (잠시 기본 지도 표시)');
+    initMiniTmap(key, token).catch(() => {
+      if (token !== miniState.token) return;
+      if (miniState.engine !== 'leaflet') initMiniLeaflet('TMAP 미니 지도 실패 · 기본 지도(OSM 다크)로 표시');
+      else setMiniStatus('TMAP 미니 지도 실패 · 기본 지도(OSM 다크)로 표시');
+    });
+  }
+
+  function scheduleMiniResize() {
+    clearTimeout(miniState.resizeTimer);
+    miniState.resizeTimer = setTimeout(() => {
+      if (miniState.leaflet) { try { miniState.leaflet.invalidateSize(); } catch (e) {} }
+    }, 140);
+  }
+
+  function refreshMiniMap() {
+    if (!miniState.initialized) return;
+    if (currentTab === 'home') initMiniMap();
+    else miniState.stale = true;
+  }
+
+  // 목적지 선택/해제·내 위치 수신 때 미니 지도 마커·중심 동기화
+  function updateMiniView(place) {
+    if (!miniState.initialized) return;
+    try { drawMiniMarkers(); } catch (e) {}
+    if (!place) return;
+    const lat = Number(place.lat), lng = Number(place.lng);
+    if (!isFinite(lat) || !isFinite(lng)) return;
+    if (miniState.engine === 'leaflet' && miniState.leaflet) {
+      try { miniState.leaflet.setView([lat, lng], 16, { animate: true }); } catch (e) {}
+    } else if (miniState.engine === 'tmap' && miniState.tmap && window.Tmapv2) {
+      try { miniState.tmap.setCenter(new window.Tmapv2.LatLng(lat, lng)); } catch (e) {}
+    }
+  }
+
+  function expandFromMini() {
+    let center = null;
+    if (miniState.engine === 'leaflet' && miniState.leaflet) {
+      try { const c = miniState.leaflet.getCenter(); center = { lat: c.lat, lng: c.lng, zoom: miniState.leaflet.getZoom() }; } catch (e) {}
+    }
+    setTab('nav');
+    ensureMapReady();
+    scheduleMapResize();
+    if (center && !currentDest) {
+      setTimeout(() => {
+        if (mapState.engine === 'leaflet' && mapState.leaflet) {
+          try { mapState.leaflet.setView([center.lat, center.lng], clamp(center.zoom + 1, 14, 18), { animate: false }); } catch (e) {}
+        } else if (mapState.engine === 'tmap' && mapState.tmap && window.Tmapv2) {
+          try { mapState.tmap.setCenter(new window.Tmapv2.LatLng(center.lat, center.lng)); } catch (e) {}
+        }
+      }, 420);
+    }
   }
 
   /* ---------- 마커 ---------- */
@@ -1333,13 +2045,16 @@
   async function geocodeAddress(address) {
     const q = String(address || '').trim();
     if (!q) return null;
+    // v2: TMAP REST(주소·POI 검색)와 OSM 검색은 JS 지도 SDK와 독립 — SDK가 실패해도 키가 유효하면 TMAP REST를 먼저 쓴다.
+    if (tmapKey()) {
+      try {
+        const list = await searchTmapPoi(q, { count: 5 });
+        if (list && list.length) return list[0];
+      } catch (e) { /* TMAP REST 실패 → 아래 OSM 폴백 */ }
+    }
     try {
-      const list = tmapKey() ? await searchTmapPoi(q, { count: 5 }) : await searchNominatim(q);
-      if (list && list.length) return list[0];
-      if (tmapKey()) {
-        const alt = await searchNominatim(q);
-        if (alt && alt.length) return alt[0];
-      }
+      const alt = await searchNominatim(q);
+      if (alt && alt.length) return alt[0];
     } catch (e) {}
     return null;
   }
@@ -1354,7 +2069,7 @@
     const el = $('#searchResults');
     if (el) { el.hidden = true; el.innerHTML = ''; }
     searchResultsCache = [];
-    $$('#nearbyChips .chip').forEach((c) => c.classList.remove('is-active', 'is-busy'));
+    $$('[data-nearby]').forEach((c) => c.classList.remove('is-active', 'is-busy'));
   }
 
   function renderResults(list, title, note) {
@@ -1380,9 +2095,10 @@
     showSearchPanel(`<div class="result-note is-error">${esc(message)}</div>`);
   }
 
-  async function doSearch(query) {
+  async function doSearch(query, opts) {
+    const o = opts || {};
     const q = String(query || '').trim();
-    if (!q) { showToast('목적지를 입력해 주세요.', { warn: true }); $('#destInput').focus(); return; }
+    if (!q) { showToast('목적지를 입력해 주세요.', { warn: true }); $('#destInput').focus(); return []; }
     const seq = ++searchSeq;
     searchResultsCache = [];
     showSearchPanel('<div class="result-note">장소를 찾고 있어요…</div>');
@@ -1392,7 +2108,7 @@
     if (tmapKey()) {
       try {
         list = await searchTmapPoi(q, { count: 10 });
-        if (seq !== searchSeq) return;
+        if (seq !== searchSeq) return [];
       } catch (e) {
         failedTmap = true;
       }
@@ -1400,18 +2116,24 @@
     if (!tmapKey() || failedTmap) {
       try {
         const osm = await searchNominatim(q);
-        if (seq !== searchSeq) return;
+        if (seq !== searchSeq) return [];
         if (failedTmap && osm.length) note = 'TMAP 검색에 실패해 기본 지도 검색 결과를 보여주고 있어요.';
         if (!tmapKey() && osm.length) note = 'TMAP AppKey를 연결하면 주변·상호 검색이 더 정확해져요.';
         list = osm;
       } catch (e) {
-        if (seq !== searchSeq) return;
-        if (failedTmap) { renderSearchError('검색 서버에 연결하지 못했어요. 인터넷 연결과 TMAP AppKey를 확인해 주세요.'); return; }
+        if (seq !== searchSeq) return [];
+        if (failedTmap) { renderSearchError('검색 서버에 연결하지 못했어요. 인터넷 연결과 TMAP AppKey를 확인해 주세요.'); if (o.voice) speak('검색 서버에 연결하지 못했어요.'); return []; }
         renderSearchError('검색 서버에 연결하지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
-        return;
+        if (o.voice) speak('검색 서버에 연결하지 못했어요.');
+        return [];
       }
     }
     renderResults(list, `‘${q}’ 검색 결과`, note);
+    if (o.voice) {
+      if (list.length) speak(`${q} 검색 결과 ${list.length}곳을 찾았어요.`);
+      else speak(`${q} 검색 결과가 없어요. 다른 말로 해보세요.`);
+    }
+    return list;
   }
 
   async function overpassNearby(center, osmFilter) {
@@ -1457,18 +2179,20 @@
     throw lastErr || new Error('overpass_failed');
   }
 
-  async function doNearby(kind) {
+  async function doNearby(kind, opts) {
+    const o = opts || {};
     const cfg = NEARBY[kind];
     if (!cfg) return;
     if (!mapState.initialized) ensureMapReady();
-    const chip = $(`.chip[data-nearby="${kind}"]`);
+    const triggers = $$(`[data-nearby="${kind}"]`);
     const seq = ++nearbySeq;
-    $$('#nearbyChips .chip').forEach((c) => { c.classList.remove('is-active'); c.classList.remove('is-busy'); });
-    if (chip) { chip.classList.add('is-active'); chip.classList.add('is-busy'); }
+    $$('[data-nearby]').forEach((c) => { c.classList.remove('is-active'); c.classList.remove('is-busy'); });
+    triggers.forEach((c) => { c.classList.add('is-active'); c.classList.add('is-busy'); });
     const center = getMapCenter();
     showSearchPanel(`<div class="result-note">내 주변 ${esc(cfg.label)}을(를) 찾고 있어요…</div>`);
     let list = [];
     let failed = false;
+    let note = '';
     try {
       if (tmapKey()) {
         list = await searchTmapAround(center, cfg.tmap);
@@ -1476,16 +2200,26 @@
         list = await overpassNearby(center, cfg.osm);
       }
     } catch (e) {
-      failed = true;
+      // v2: TMAP REST 주변 검색이 실패해도 기본 지도(Overpass)로 폴백해서 계속 찾아준다
+      if (tmapKey()) {
+        try {
+          list = await overpassNearby(center, cfg.osm);
+          note = 'TMAP 주변 검색에 실패해 기본 지도(OpenStreetMap) 결과를 보여주고 있어요.';
+          failed = false;
+        } catch (e2) { failed = true; }
+      } else {
+        failed = true;
+      }
     }
     if (seq !== nearbySeq) return;
-    if (chip) chip.classList.remove('is-busy');
+    triggers.forEach((c) => c.classList.remove('is-busy'));
     if (failed) {
       const msg = tmapKey()
         ? `주변 ${cfg.label} 검색에 실패했어요. TMAP AppKey 권한과 인터넷 연결을 확인해 주세요.`
         : `주변 ${cfg.label} 검색 서버가 응답하지 않아요. 잠시 후 다시 시도하거나, 안내 탭에서 TMAP AppKey를 연결해 보세요.`;
       renderSearchError(msg);
       showToast(msg, { warn: true, ms: 3200 });
+      if (o.voice) speak(`주변 ${cfg.label} 검색에 실패했어요.`);
       return;
     }
     if (kind === 'service') {
@@ -1496,8 +2230,12 @@
       });
     }
     const title = `주변 ${cfg.label} (지도 중심 기준)`;
-    const note = tmapKey() ? '' : (list.length ? '기본 지도 모드 결과예요. TMAP AppKey를 연결하면 더 정확해요.' : '반경 3.5km 안에 결과가 없어요. 지도를 다른 곳으로 옮긴 뒤 다시 눌러 보세요.');
+    if (!note) note = tmapKey() ? '' : (list.length ? '기본 지도 모드 결과예요. TMAP AppKey를 연결하면 더 정확해요.' : '반경 3.5km 안에 결과가 없어요. 지도를 다른 곳으로 옮긴 뒤 다시 눌러 보세요.');
     renderResults(list, title, note);
+    if (o.voice) {
+      if (list.length) speak(`주변 ${cfg.label} ${list.length}곳을 찾았어요.`);
+      else speak(`반경 3.5킬로미터 안에서 ${cfg.label}을 찾지 못했어요.`);
+    }
   }
 
   /* ============================== 목적지 · 경로 ============================== */
@@ -1528,6 +2266,9 @@
     placeMarker(currentDest);
     updateRouteInfo();
     if (!(opts && opts.skipRecent)) addRecent(currentDest);
+    updateMiniView(currentDest);
+    // v2: 목적지 선택 시 짧은 한국어 음성 안내 (라라)
+    if (!(opts && opts.skipSpeak)) speak(`${withRo(currentDest.name)} 길안내를 준비합니다.`);
   }
 
   function clearDestination() {
@@ -1535,6 +2276,7 @@
     routeSeq++;
     renderDest();
     clearMarkerAndRoute();
+    updateMiniView(null);
   }
 
   function routeInfoHtml(main, sub, warn) {
@@ -1778,6 +2520,7 @@
           try { mapState.tmap.setCenter(new window.Tmapv2.LatLng(c.latitude, c.longitude)); } catch (e) {}
         }
         placeMeMarker(mapState.lastPos);
+        updateMiniView(mapState.lastPos);
         const acc = Math.round(c.accuracy || 0);
         showToast(`현재 위치로 이동했어요.${acc ? ` (GPS 오차 ±${acc}m)` : ''}`);
         if (currentDest) updateRouteInfo();
@@ -1845,6 +2588,8 @@
     const provider = PROVIDERS[state.settings.provider] ? state.settings.provider : 'tmap';
     const pName = PROVIDERS[provider].name;
     addRecent(currentDest);
+    // v2: 길안내 시작 음성 안내 (라라)
+    speak(`${withRo(currentDest.name)} ${pName} 길안내를 시작합니다.`);
     const { deep, web } = buildDeepLinks(currentDest, provider);
     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
@@ -1855,7 +2600,7 @@
     }
     if (!isMobile) {
       window.open(web, '_blank', 'noopener');
-      showToast(`${pName} 앱 대신 웹 지도(구글)로 열었어요. 휴대폰에서는 ${pName} 앱으로 바로 연결돼요.`, { ms: 3400 });
+      showToast(`${pName} 앱 대신 웹 지도로 열었어요. 휴대폰에서는 ${pName} 앱으로 바로 연결돼요.`, { ms: 3400 });
       return;
     }
     // 휴대폰: 앱 딥링크 시도 → 1.3초 안에 앱으로 넘어가지 않으면 웹 지도로 폴백
@@ -1975,6 +2720,30 @@
 
   /* ============================== TMAP AppKey · 모드 UI ============================== */
 
+  function tmapFailMessage() {
+    if (mapState.tmapStatus !== 'failed') return '';
+    const stage = mapState.tmapFailStage || 'unknown';
+    const code = mapState.tmapFailCode || stage;
+    const base = {
+      script_error: 'TMAP 로더 스크립트(jsv2)를 내려받지 못했어요. 인터넷 연결·광고 차단 확장·키 상태(403 등)를 확인하세요.',
+      timeout: 'TMAP 로더 스크립트 응답이 10초 안에 오지 않았어요. 네트워크가 느리거나 차단됐을 수 있어요.',
+      sub_script_error: 'TMAP 로더는 실행됐지만 본체 스크립트(tmapjs2.min.js)를 내려받지 못했어요. topopentile*.tmap.co.kr 차단 여부를 확인하세요.',
+      sub_timeout: 'TMAP 본체 스크립트(tmapjs2.min.js) 응답이 시간 안에 오지 않았어요.',
+      sdk_missing: 'TMAP 로더는 실행됐지만 Tmapv2.Map 이 준비되지 않았어요. (2단계 스크립트가 document.write 차단 등으로 붙지 못한 경우)',
+      map_create_error: 'TMAP 지도 객체를 만들지 못했어요. 키 권한(무료 상품 신청)·도메인 등록·무료 쿼터를 확인하세요.',
+      render_failed: 'TMAP 지도 객체는 만들어졌지만 2.5초 안에 화면에 그려지지 않았어요.'
+    }[stage] || 'TMAP 지도 연결에 실패했어요.';
+    return `${base} [진단 코드: ${code}]`;
+  }
+
+  const TMAP_STAGE_LABEL = {
+    idle: '아직 시도 전', loader: '로더 스크립트 요청 중', loader_ok: '로더 실행됨', sub_loading: '본체 스크립트(tmapjs2) 로드 중',
+    sdk_ready: 'SDK 준비됨 · 지도 생성 중', ok: '연결 완료',
+    script_error: '실패 · 로더 스크립트 로드', timeout: '실패 · 로더 시간 초과',
+    sub_script_error: '실패 · 본체 스크립트 로드', sub_timeout: '실패 · 본체 시간 초과',
+    sdk_missing: '실패 · Tmapv2.Map 없음', map_create_error: '실패 · 지도 생성 예외', render_failed: '실패 · 화면에 그려지지 않음'
+  };
+
   function refreshModeUI() {
     const key = tmapKey();
     const st = mapState.tmapStatus;
@@ -1991,9 +2760,12 @@
         noticeKind = 'ok'; noticeText = 'TMAP 지도가 연결돼 있어요. 실시간 교통정보 레이어·주변 카테고리 검색·자동차 경로 요약(거리/예상시간)을 쓸 수 있어요.';
         hintText = '키는 이 기기에만 저장돼요. 지도가 TMAP으로 바뀌었어요.';
       } else if (st === 'failed') {
-        statusText = '키 오류 · 기본 지도'; badgeText = '기본 지도 · 키 확인'; badgeClass = 'is-warn';
-        noticeKind = 'warn'; noticeText = '입력한 AppKey로 TMAP 지도를 불러오지 못해 기본 지도로 표시하고 있어요. 키 오타, TMAP 무료 상품(TMAP API) 신청 여부, 콘솔의 서비스(Web) URL 등록을 확인해 주세요.';
-        hintText = '키를 다시 확인해 저장하면 자동으로 TMAP 연결을 다시 시도해요.';
+        const code = mapState.tmapFailCode || mapState.tmapFailStage || 'unknown';
+        const short = String(code).replace(/\(.*$/, '');
+        statusText = `연결 실패 · ${code}`; badgeText = `기본 지도 · ${short}`; badgeClass = 'is-warn';
+        noticeKind = 'warn';
+        noticeText = `${tmapFailMessage()} 기본 지도로 계속 쓸 수 있고, 키가 유효하면 TMAP 검색·경로(REST)는 지도 SDK 실패와 별개로 동작해요.`;
+        hintText = '키를 다시 확인해 저장하면 자동으로 TMAP 연결을 다시 시도해요. 아래 ‘TMAP REST 검색 테스트’로 검색 API를 따로 확인할 수 있어요.';
       } else {
         statusText = 'TMAP 연결 대기'; badgeText = 'TMAP 대기'; badgeClass = '';
         noticeKind = ''; noticeText = '';
@@ -2023,7 +2795,23 @@
       }
     }
     updateTrafficBtn();
+    updateTmapDiagLine();
     renderStats();
+  }
+
+  function updateTmapDiagLine() {
+    const diag = $('#guideTmapDiag');
+    if (!diag) return;
+    if (!tmapKey()) {
+      diag.textContent = 'TMAP 진단: 아직 AppKey가 없어 기본 지도만 쓰고 있어요.';
+      return;
+    }
+    const label = TMAP_STAGE_LABEL[tmapDiag.stage] || tmapDiag.stage;
+    const failStages = ['script_error', 'timeout', 'sub_script_error', 'sub_timeout', 'sdk_missing', 'map_create_error', 'render_failed'];
+    const codeBit = failStages.indexOf(tmapDiag.stage) !== -1 ? ` [${(mapState.tmapFailStage === tmapDiag.stage && mapState.tmapFailCode) ? mapState.tmapFailCode : tmapDiag.stage}]` : '';
+    const t = tmapDiag.at ? new Date(tmapDiag.at) : null;
+    const when = t ? ` (${fmtClock24(t)}:${two(t.getSeconds())})` : '';
+    diag.textContent = `TMAP 진단: ${label}${codeBit}${tmapDiag.detail ? ' · ' + tmapDiag.detail : ''}${when}`;
   }
 
   function syncKeyInputs() {
@@ -2039,10 +2827,12 @@
       if (!key) { showToast('AppKey를 입력해 주세요.', { warn: true }); return false; }
       // 같은 키로 다시 저장 → TMAP 연결 재시도
       mapState.tmapStatus = 'pending';
+      mapState.tmapFailStage = ''; mapState.tmapFailCode = ''; mapState.tmapFailDetail = '';
       tmapSdkLoading = null;
       try { delete window.Tmapv2; } catch (e) {}
       refreshModeUI();
       if (mapState.initialized) reinitMap();
+      refreshMiniMap();
       showToast('TMAP 연결을 다시 시도할게요…');
       return true;
     }
@@ -2050,6 +2840,7 @@
     if (!key) state.settings.traffic = false;
     saveState();
     syncKeyInputs();
+    mapState.tmapFailStage = ''; mapState.tmapFailCode = ''; mapState.tmapFailDetail = '';
     if (!key) {
       mapState.tmapStatus = 'none';
       tmapSdkLoading = null;
@@ -2059,6 +2850,7 @@
       try { delete window.Tmapv2; } catch (e) {}
     }
     refreshModeUI();
+    refreshMiniMap();
     if (mapState.initialized) {
       reinitMap();
       showToast(key ? 'TMAP AppKey를 저장했어요. TMAP 지도로 다시 연결할게요…' : 'AppKey를 삭제했어요. 기본 지도로 전환할게요.');
@@ -2114,6 +2906,7 @@
       if (state.settings.tmapKey.trim()) { mapState.tmapStatus = 'pending'; try { delete window.Tmapv2; } catch (e) {} tmapSdkLoading = null; }
       else mapState.tmapStatus = 'none';
       refreshModeUI();
+      refreshMiniMap();
       if (mapState.initialized) reinitMap();
       showToast('백업을 가져왔어요.');
     } catch (e) {
@@ -2137,6 +2930,7 @@
     tmapSdkLoading = null;
     renderAll();
     refreshModeUI();
+    refreshMiniMap();
     if (mapState.initialized) reinitMap();
     showToast('모든 데이터를 초기화했어요.');
   }
@@ -2153,7 +2947,8 @@
     renderStats();
     renderDest();
     updateTrafficBtn();
-    $$('#providerGroup .seg-btn').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.provider === state.settings.provider)));
+    updateProviderUI();
+    updateTtsUI();
     refreshModeUI();
   }
 
@@ -2281,13 +3076,17 @@
       if (chip) doNearby(chip.dataset.nearby);
     });
 
-    // 길안내
+    // 길안내 — 기본 내비 앱 선택은 localStorage(state.settings.provider)에 영구 저장되어 다음 접속에도 그대로 선택됨
     $('#providerGroup').addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-provider]');
       if (!b) return;
-      state.settings.provider = b.dataset.provider;
+      const next = b.dataset.provider;
+      if (!PROVIDERS[next]) return;
+      const prev = state.settings.provider;
+      state.settings.provider = next;
       saveState();
-      $$('#providerGroup .seg-btn').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+      updateProviderUI();
+      if (prev !== next) showToast(`기본 길안내 앱을 ${withRo(PROVIDERS[next].name)} 저장했어요. 다음에도 한 번에 연결돼요.`);
     });
     $('#startNavBtn').addEventListener('click', launchGuidance);
     $('#destClear').addEventListener('click', () => { clearDestination(); showToast('목적지를 지웠어요.'); });
@@ -2295,6 +3094,33 @@
     // 지도 컨트롤
     $('#locateBtn').addEventListener('click', locateUser);
     $('#trafficBtn').addEventListener('click', toggleTraffic);
+
+    // v2: 홈 미니 지도 컨트롤 · 라라 음성 버튼
+    const miniLoc = $('#miniLocateBtn'); if (miniLoc) miniLoc.addEventListener('click', () => locateUser());
+    const miniExp = $('#miniExpandBtn'); if (miniExp) miniExp.addEventListener('click', expandFromMini);
+    $$('[data-voice]').forEach((b) => b.addEventListener('click', () => startVoice(b.dataset.voice)));
+    const hudCancel = $('#voiceHudCancel'); if (hudCancel) hudCancel.addEventListener('click', cancelVoice);
+
+    // v2: 큰 원터치 버튼 (홈 = data-quick-nav, 내비 = data-quick · data-nearby)
+    document.addEventListener('click', (ev) => {
+      const q = ev.target.closest('[data-quick]');
+      if (q) { if (q.dataset.quick === 'dealer') quickDealer(); return; }
+      const qn = ev.target.closest('[data-quick-nav]');
+      if (qn) {
+        const k = qn.dataset.quickNav;
+        if (k === 'dealer') quickDealer(); else quickNearby(k);
+      }
+    });
+
+    // v2: 라라 음성 안내(TTS) 토글 — 설정 모달 · 안내 탭
+    $$('[data-tts-toggle]').forEach((sw) => sw.addEventListener('click', () => setTts(sw.getAttribute('aria-checked') !== 'true', { announce: true })));
+    const ttsTest = $('#guideTtsTest');
+    if (ttsTest) ttsTest.addEventListener('click', () => {
+      if (!ttsSupported()) { showToast('이 브라우저는 음성 합성(TTS)을 지원하지 않아요.', { warn: true }); return; }
+      if (state.settings.tts === false) { showToast('라라 음성 안내가 꺼져 있어요. 스위치를 켜고 눌러 주세요.', { warn: true }); return; }
+      speak('안녕하세요, 라라입니다. 어등대리점으로 길안내를 준비합니다.');
+    });
+    const restTest = $('#guideRestTest'); if (restTest) restTest.addEventListener('click', testTmapRest);
 
     // 속도계
     $('#speedToggle').addEventListener('click', toggleSpeedo);
@@ -2317,11 +3143,11 @@
 
     // 키보드
     document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') closeAllModals();
+      if (ev.key === 'Escape') { if (voice.listening) cancelVoice(); closeAllModals(); }
     });
 
     // 창 크기 변경
-    window.addEventListener('resize', scheduleMapResize);
+    window.addEventListener('resize', () => { scheduleMapResize(); scheduleMiniResize(); });
     window.addEventListener('orientationchange', () => setTimeout(scheduleMapResize, 250));
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && state.settings.traffic && mapState.initialized) scheduleTrafficRefresh(800);
@@ -2356,6 +3182,16 @@
     setTab('home');
     bindEvents();
     registerServiceWorker();
+  }
+
+  // 진단용(주소에 ?debug=1 을 붙였을 때만 노출) — 일반 사용 중에는 아무것도 노출하지 않음
+  if (/[?&]debug=1/.test(location.search)) {
+    try {
+      window.__pleos = {
+        loadTmapSdk, ensureTmapSdk, initMiniMap, initMap, tryTmap, doSearch, doNearby, handleVoiceCommand, speak,
+        get state() { return state; }, get mapState() { return mapState; }, get miniState() { return miniState; }, tmapDiag
+      };
+    } catch (e) {}
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

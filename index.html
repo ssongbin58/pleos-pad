@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#060a15">
-  <meta name="description" content="현대자동차 어등대리점 영업 현장용 플레오스 패드 — 실시간 지도·GPS 속도계·상담 메모·자주 가는 곳·빠른 앱 런처">
+  <meta name="description" content="현대자동차 어등대리점 영업 현장용 플레오스 패드 — 홈 실시간 미니 다크 지도·GPS 속도계·상담 메모·라라 음성 검색/음성 안내·큰 원터치 버튼·빠른 앱 런처">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -68,6 +68,8 @@
   <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2V21M15 9.5h3.5a1.5 1.5 0 0 1 1.5 1.5v10M3 21h18"/><path d="M7.5 7.5h4M7.5 11.5h4M7.5 15.5h4"/></symbol>
   <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19z"/><path d="M12 10v4.5"/><path d="M12 17.3v.2"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h3.6L13 5.2v13.6L7.6 14.5H4z"/><path d="M16.5 9.2a4 4 0 0 1 0 5.6M19 6.6a7.4 7.4 0 0 1 0 10.8"/></symbol>
 </svg>
 
 <!-- 상단 상태바 -->
@@ -117,10 +119,34 @@
   <section class="view is-active" id="view-home" data-view="home" aria-label="홈">
     <div class="home-grid">
 
+      <!-- 좌측 60%: 실시간 미니 다크 지도 -->
+      <section class="card mini-map-card" aria-label="실시간 미니 지도">
+        <div class="mini-map-wrap">
+          <div id="miniMap" class="mini-map-canvas" role="application" aria-label="실시간 미니 지도"></div>
+
+          <button type="button" class="voice-pill" id="homeVoiceBtn" data-voice="home" aria-pressed="false" aria-label="라라 음성 검색 — 누르고 말하세요. 예: 근처 주유소" title="라라 음성 검색 (누르고 말하세요)">
+            <span class="voice-pill-icon"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></span>
+            <span class="voice-pill-text"><strong id="homeVoiceStrong">라라 음성 검색</strong><span id="homeVoiceSub">“근처 주유소” · “어등대리점” · “메모 홍길동 상담”</span></span>
+          </button>
+
+          <span class="mode-badge small mini-map-badge" id="homeModeBadge">기본 지도</span>
+
+          <div class="mini-map-controls">
+            <button type="button" class="map-btn" id="miniLocateBtn" title="내 위치로 이동">
+              <svg class="ic" aria-hidden="true"><use href="#i-locate"/></svg><span>내 위치</span>
+            </button>
+            <button type="button" class="map-btn map-btn-accent" id="miniExpandBtn" title="내비 탭에서 크게 보기">
+              <svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg><span>확대 내비 보기</span>
+            </button>
+          </div>
+        </div>
+        <div class="mini-map-status"><i class="dot"></i><span id="miniMapStatus">실시간 미니 지도 불러오는 중…</span></div>
+      </section>
+
+      <!-- 우측 40%: 시계 -->
       <section class="card hero card-pad">
         <div class="hero-top">
           <span class="eyebrow" id="homeGreeting">오늘도 안전운전하세요</span>
-          <span class="mode-badge" id="homeModeBadge">기본 지도</span>
         </div>
         <div class="hero-clock" aria-live="off">
           <span class="hero-time" id="homeClock">--:--</span>
@@ -140,6 +166,7 @@
         </div>
       </section>
 
+      <!-- 우측 40%: GPS 속도계 -->
       <section class="card speedo-card card-pad" aria-label="GPS 속도계">
         <div class="card-head">
           <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg>GPS 속도계</h2>
@@ -152,26 +179,53 @@
         <p class="speedo-status" id="speedStatus">꺼짐 · 켜면 현재 속도를 실시간으로 보여줘요.</p>
       </section>
 
+      <!-- 우측 40%: 상담 메모 요약 -->
+      <section class="card card-pad memo-peek" aria-label="상담 메모 요약">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-memo"/></svg>상담 메모</h2>
+          <button type="button" class="btn small ghost" data-goto="memo" id="homeMemoAdd">
+            <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>새 메모
+          </button>
+        </div>
+        <div class="memo-peek-head">
+          <span class="memo-count-line" id="homeMemoCount">아직 메모가 없어요</span>
+          <span class="soft-badge"><i class="dot"></i>기기에 자동 저장</span>
+        </div>
+        <ul class="memo-peek-list" id="homeMemoList"></ul>
+      </section>
+
+      <!-- 큰 원터치 버튼 -->
+      <section class="card card-pad quick-card" aria-label="한 번에 찾기">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>한 번에 찾기</h2>
+          <span class="soft-badge"><i class="dot"></i>운전 중에도 한 번에 누르는 큰 버튼</span>
+        </div>
+        <div class="quick-grid quick-grid-home">
+          <button type="button" class="quick-btn" data-quick-nav="dealer" title="현대자동차 어등대리점으로 길안내">
+            <span class="quick-icon tint-blue"><svg class="ic" aria-hidden="true"><use href="#i-car"/></svg></span>
+            <span class="quick-text"><strong>어등대리점</strong><span>전시장으로 길안내</span></span>
+          </button>
+          <button type="button" class="quick-btn" data-quick-nav="fuel" title="내 주변 주유소 찾기">
+            <span class="quick-icon tint-amber"><svg class="ic" aria-hidden="true"><use href="#i-fuel"/></svg></span>
+            <span class="quick-text"><strong>주유소</strong><span>내 주변 주유소 찾기</span></span>
+          </button>
+          <button type="button" class="quick-btn" data-quick-nav="ev" title="내 주변 전기차 충전소 찾기">
+            <span class="quick-icon tint-green"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg></span>
+            <span class="quick-text"><strong>전기차 충전소</strong><span>급속·완속 충전소 찾기</span></span>
+          </button>
+          <button type="button" class="quick-btn" data-quick-nav="service" title="내 주변 현대자동차 서비스센터 찾기">
+            <span class="quick-icon tint-cyan"><svg class="ic" aria-hidden="true"><use href="#i-wrench"/></svg></span>
+            <span class="quick-text"><strong>서비스센터</strong><span>정비·서비스센터 찾기</span></span>
+          </button>
+        </div>
+      </section>
+
       <section class="card card-pad fav-card" aria-label="자주 가는 곳">
         <div class="card-head">
           <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-star"/></svg>자주 가는 곳</h2>
           <button type="button" class="text-btn" data-goto="nav">관리 <svg class="ic" aria-hidden="true"><use href="#i-chevron"/></svg></button>
         </div>
         <div class="fav-grid" id="homeFavorites"></div>
-      </section>
-
-      <section class="card card-pad memo-peek" aria-label="상담 메모 요약">
-        <div class="card-head">
-          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-memo"/></svg>상담 메모</h2>
-          <span class="soft-badge"><i class="dot"></i>기기에 자동 저장됨</span>
-        </div>
-        <div class="memo-peek-head">
-          <span class="memo-count-line" id="homeMemoCount">아직 메모가 없어요</span>
-          <button type="button" class="btn small ghost" data-goto="memo" id="homeMemoAdd">
-            <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>새 메모
-          </button>
-        </div>
-        <ul class="memo-peek-list" id="homeMemoList"></ul>
       </section>
 
       <section class="card card-pad launcher-card" aria-label="빠른 앱 런처">
@@ -198,6 +252,9 @@
             <input type="search" id="destInput" placeholder="어디로 갈까요? 장소 · 주소 입력" aria-label="목적지 검색" enterkeyhint="search">
             <button type="button" class="search-clear" id="searchClear" aria-label="검색어 지우기" hidden>
               <svg class="ic" aria-hidden="true"><use href="#i-close"/></svg>
+            </button>
+            <button type="button" class="search-mic" id="navVoiceBtn" data-voice="nav" aria-pressed="false" aria-label="라라 음성 검색" title="라라 음성 검색 (누르고 말하세요)">
+              <svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>
             </button>
             <button type="submit" class="search-go" id="searchBtn" aria-label="검색">
               <svg class="ic" aria-hidden="true"><use href="#i-arrow-right"/></svg>
@@ -243,15 +300,16 @@
             </div>
           </div>
 
-          <div class="seg" id="providerGroup" role="radiogroup" aria-label="길안내 앱 선택">
+          <div class="seg" id="providerGroup" role="radiogroup" aria-label="기본 길안내 앱 선택 (이 기기에 저장됨)">
             <button type="button" class="seg-btn" data-provider="tmap" role="radio" aria-checked="true">티맵</button>
             <button type="button" class="seg-btn" data-provider="kakao" role="radio" aria-checked="false">카카오맵</button>
             <button type="button" class="seg-btn" data-provider="naver" role="radio" aria-checked="false">네이버지도</button>
             <button type="button" class="seg-btn" data-provider="google" role="radio" aria-checked="false">구글</button>
           </div>
+          <p class="provider-hint" id="providerHint">기본 내비: <strong>티맵</strong> · 한 번 고르면 이 기기에 기억돼요.</p>
 
           <button type="button" class="btn primary block" id="startNavBtn">
-            <svg class="ic" aria-hidden="true"><use href="#i-nav"/></svg><span id="startNavLabel">길안내 시작</span>
+            <svg class="ic" aria-hidden="true"><use href="#i-nav"/></svg><span id="startNavLabel">티맵으로 길안내 시작</span>
           </button>
 
           <div class="route-box" id="routeBox" hidden>
@@ -263,15 +321,33 @@
         <section class="card card-pad" aria-label="주변 바로 검색">
           <div class="card-head">
             <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>주변 바로 검색</h2>
+            <span class="soft-badge"><i class="dot"></i>큰 버튼으로 한 번에</span>
           </div>
-          <div class="chip-wrap" id="nearbyChips">
-            <button type="button" class="chip" data-nearby="fuel"><svg class="ic" aria-hidden="true"><use href="#i-fuel"/></svg>주유소</button>
-            <button type="button" class="chip" data-nearby="ev"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>전기차 충전소</button>
-            <button type="button" class="chip" data-nearby="parking"><svg class="ic" aria-hidden="true"><use href="#i-parking"/></svg>주차장</button>
-            <button type="button" class="chip" data-nearby="cafe"><svg class="ic" aria-hidden="true"><use href="#i-cup"/></svg>카페</button>
-            <button type="button" class="chip" data-nearby="food"><svg class="ic" aria-hidden="true"><use href="#i-food"/></svg>맛집</button>
-            <button type="button" class="chip" data-nearby="store"><svg class="ic" aria-hidden="true"><use href="#i-store"/></svg>편의점</button>
-            <button type="button" class="chip" data-nearby="service"><svg class="ic" aria-hidden="true"><use href="#i-wrench"/></svg>현대자동차 서비스센터</button>
+          <div id="nearbyChips">
+            <div class="quick-grid quick-grid-nav">
+              <button type="button" class="quick-btn" data-quick="dealer" title="현대자동차 어등대리점으로 길안내">
+                <span class="quick-icon tint-blue"><svg class="ic" aria-hidden="true"><use href="#i-car"/></svg></span>
+                <span class="quick-text"><strong>어등대리점</strong><span>전시장 길안내</span></span>
+              </button>
+              <button type="button" class="quick-btn" data-nearby="fuel" title="내 주변 주유소">
+                <span class="quick-icon tint-amber"><svg class="ic" aria-hidden="true"><use href="#i-fuel"/></svg></span>
+                <span class="quick-text"><strong>주유소</strong><span>내 주변 주유소</span></span>
+              </button>
+              <button type="button" class="quick-btn" data-nearby="ev" title="내 주변 전기차 충전소">
+                <span class="quick-icon tint-green"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg></span>
+                <span class="quick-text"><strong>전기차 충전소</strong><span>급속·완속 충전소</span></span>
+              </button>
+              <button type="button" class="quick-btn" data-nearby="service" title="내 주변 현대자동차 서비스센터">
+                <span class="quick-icon tint-cyan"><svg class="ic" aria-hidden="true"><use href="#i-wrench"/></svg></span>
+                <span class="quick-text"><strong>서비스센터</strong><span>현대 서비스·정비소</span></span>
+              </button>
+            </div>
+            <div class="chip-wrap chip-wrap-sub" aria-label="그 밖의 주변 검색">
+              <button type="button" class="chip" data-nearby="parking"><svg class="ic" aria-hidden="true"><use href="#i-parking"/></svg>주차장</button>
+              <button type="button" class="chip" data-nearby="cafe"><svg class="ic" aria-hidden="true"><use href="#i-cup"/></svg>카페</button>
+              <button type="button" class="chip" data-nearby="food"><svg class="ic" aria-hidden="true"><use href="#i-food"/></svg>맛집</button>
+              <button type="button" class="chip" data-nearby="store"><svg class="ic" aria-hidden="true"><use href="#i-store"/></svg>편의점</button>
+            </div>
           </div>
         </section>
 
@@ -404,9 +480,15 @@
             <button type="button" class="btn ghost" id="guideKeyDelete"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>키 삭제</button>
           </div>
         </form>
-        <p class="hint" id="guideKeyHint">키가 없으면 기본 지도(CartoDB 다크/라이트)로 계속 쓸 수 있어요.</p>
+        <p class="hint" id="guideKeyHint">키가 없으면 기본 지도(OpenStreetMap 다크/라이트)로 계속 쓸 수 있어요.</p>
+        <p class="hint tmap-diag" id="guideTmapDiag">TMAP 진단: 아직 AppKey가 없어 기본 지도만 쓰고 있어요.</p>
 
         <div class="notice warn" id="guideKeyNotice" hidden></div>
+
+        <div class="rest-test-row">
+          <button type="button" class="btn ghost small" id="guideRestTest"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>TMAP REST 검색 테스트 (무진대로 236)</button>
+          <span class="hint" id="guideRestResult">지도 SDK(JS)가 실패해도 키가 유효하면 TMAP POI·주소 검색과 자동차 경로 요약(REST)은 따로 동작해요. 여기서 검색 API를 바로 확인할 수 있어요.</span>
+        </div>
 
         <h3 class="sub-title">무료 AppKey 발급 방법</h3>
         <ol class="steps">
@@ -417,6 +499,32 @@
           <li><strong>도메인 확인</strong> — 지도가 “키 오류”로 기본 지도에 머물면, 콘솔에서 이 앱의 서비스(Web) URL에 이 페이지 주소(예: <code>https://아이디.github.io/저장소/</code> 또는 <code>http://localhost:8080</code>)를 등록해 주세요.</li>
         </ol>
         <p class="hint">무료 쿼터(2027년 1월 SK open API 안내 기준, 지도 일 10만 건·검색 일 2만 건·경로/교통 일 1,000건 수준 — 세부 한도는 콘솔 공지 확인). 혼자 쓰는 패드에는 충분해요.</p>
+      </section>
+
+      <section class="card card-pad guide-voice-card">
+        <div class="card-head">
+          <h2 class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>라라 음성 비서</h2>
+          <span class="mode-badge small">무료 Web Speech API · API 키 0원</span>
+        </div>
+        <p class="card-desc">홈 미니 지도와 내비 검색창의 <strong>🎙️ 마이크 버튼</strong>을 누르고 말하면 <strong>라라</strong>가 듣고 처리해요. 브라우저가 제공하는 무료 음성 인식(<code>ko-KR</code>)과 한국어 음성 안내(TTS)를 쓰며, 별도 유료 키가 필요 없어요.</p>
+        <div class="voice-examples">
+          <div class="voice-ex"><b>주변 검색</b><span>“근처 주유소” · “충전소 찾아줘” · “서비스센터” · “맛집”</span></div>
+          <div class="voice-ex"><b>자주 가는 곳</b><span>“어등대리점” · “집” · “회사”</span></div>
+          <div class="voice-ex"><b>상담 메모 저장</b><span>“메모 홍길동 상담” · “상담 메모 싼타페 견적 요청”</span></div>
+          <div class="voice-ex"><b>목적지 검색</b><span>그 밖의 장소·주소 (예: “광주시청”, “무진대로 236”)</span></div>
+          <div class="voice-ex"><b>호출어</b><span>앞에 “라라야”를 붙여도 돼요 — “라라야 근처 주유소 찾아줘”</span></div>
+        </div>
+        <div class="tts-row">
+          <div class="tts-text">
+            <strong><svg class="ic" aria-hidden="true"><use href="#i-volume"/></svg>라라 음성 안내 (TTS) <span class="tts-state" id="guideTtsState">켜짐</span></strong>
+            <span class="hint" id="guideTtsHint">목적지 선택·길안내 시작·상담 메모 저장 때 짧게 말해줘요. (한국어 · 기본 켜짐)</span>
+          </div>
+          <button type="button" class="switch" id="guideTtsToggle" data-tts-toggle role="switch" aria-checked="true" aria-label="라라 음성 안내 켜기·끄기"><span class="switch-knob"></span></button>
+        </div>
+        <div class="voice-mini-actions">
+          <button type="button" class="btn ghost small" id="guideTtsTest"><svg class="ic" aria-hidden="true"><use href="#i-volume"/></svg>라라 목소리 미리 듣기</button>
+        </div>
+        <p class="hint">음성 인식은 크롬·엣지·삼성 인터넷 등에서 지원되고, 마이크 권한 허용과 인터넷 연결이 필요해요. 파이어폭스·일부 인앱 브라우저·iOS 사파리는 지원이 안 되거나 제한될 수 있으며, 그때는 잔절한 안내가 뜨고 검색창에 직접 입력하면 똑같이 쓸 수 있어요. 마이크를 누른 동안만 듣고 녹음은 저장하지 않아요.</p>
       </section>
 
       <section class="card card-pad">
@@ -442,7 +550,9 @@
         <ul class="guide-list">
           <li><strong>지도</strong> — 기본 상태에서는 OpenStreetMap 지도를 사용해요. 다크 테마에선 반전 필터로 다크하게, 라이트 테마에선 밝게 보여요. 어등대리점 인근(35.1605, 126.8240)을 중심으로 시작하고 ‘내 위치’를 누르면 GPS 위치로 이동합니다.</li>
           <li><strong>GPS 속도계</strong> — 브라우저 위치 권한을 허용하면 실시간 속도를 km/h로 보여줘요. 1.5km/h 미만은 정지로 보고 0으로 표시합니다. 위치 기능은 <code>https://</code> 또는 <code>localhost</code>에서만 동작해요.</li>
-          <li><strong>길안내 시작</strong> — 목적지를 고른 뒤 앱(티맵·카카오맵·네이버지도·구글)을 선택하고 버튼을 누르면 앱 딥링크로 연결하고, 앱이 없거나 열리지 않으면 웹 지도로 넘어가요. (컴퓨터에서는 바로 웹 지도가 열립니다.)</li>
+          <li><strong>홈 미니 지도</strong> — 홈 왼쪽(데스크톱·태블릿 가로 60%)에서 실시간 미니 다크 지도를 항상 보여줘요. TMAP 키가 있으면 TMAP 지도, 없으면 OpenStreetMap 다크 지도이며 ‘내 위치’와 ‘확대 내비 보기’ 버튼으로 바로 이어져요.</li>
+          <li><strong>라라 음성 검색·음성 안내</strong> — 마이크 버튼을 누르고 “근처 주유소”, “어등대리점”, “메모 홍길동 상담”처럼 말하면 라라가 주변 검색·자주 가는 곳·상담 메모·목적지 검색으로 처리해요. 음성 안내(TTS)는 설정 또는 이 안내 탭에서 켜고 끌 수 있어요.</li>
+          <li><strong>길안내 시작</strong> — 목적지를 고른 뒤 기본 내비 앱(티맵·카카오맵·네이버지도·구글)을 한 번 선택하면 이 기기에 기억돼 다음에도 그 앱으로 바로 연결해요. 앱이 없거나 열리지 않으면 웹 지도로 넘어가요. (컴퓨터에서는 바로 웹 지도가 열립니다.)</li>
           <li><strong>오프라인</strong> — 앱 화면(HTML·CSS·JS·Leaflet)은 첫 방문 때 캐시되어 인터넷이 끊겨도 열립니다. 지도 타일과 검색·교통·경로는 인터넷이 있어야 보여요.</li>
           <li><strong>홈 화면에 설치</strong> — Android Chrome 메뉴 → ‘앱 설치’ 또는 ‘홈 화면에 추가’, PC Chrome 주소창의 설치 아이콘을 누르면 독립 앱처럼 전체 화면으로 열려요.</li>
           <li><strong>개인정보</strong> — 모든 데이터는 이 기기에만 남고 어디로도 전송되지 않아요. TMAP AppKey도 이 기기 <code>localStorage</code>에만 저장되고 TMAP API 호출에만 쓰여요.</li>
@@ -502,6 +612,14 @@
       </div>
 
       <div class="modal-section">
+        <div class="modal-label-row">
+          <span class="modal-label"><svg class="ic" aria-hidden="true"><use href="#i-volume"/></svg>라라 음성 안내 (TTS)</span>
+          <button type="button" class="switch" id="modalTtsToggle" data-tts-toggle role="switch" aria-checked="true" aria-label="라라 음성 안내 켜기·끄기"><span class="switch-knob"></span></button>
+        </div>
+        <p class="hint">목적지 선택·길안내 시작·상담 메모 저장 때 짧게 말해줘요. (한국어)</p>
+      </div>
+
+      <div class="modal-section">
         <button type="button" class="btn ghost block" id="modalGuideLink"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>안내 탭에서 발급 방법·백업 보기</button>
       </div>
     </div>
@@ -548,6 +666,16 @@
       </div>
     </div>
   </div>
+</div>
+
+<!-- 라라 음성 인식 상태 -->
+<div class="voice-hud" id="voiceHud" hidden role="status" aria-live="polite">
+  <span class="voice-hud-mic"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></span>
+  <span class="voice-hud-body">
+    <strong id="voiceHudTitle">라라가 듣고 있어요…</strong>
+    <span id="voiceHudText">말씀해 주세요…</span>
+  </span>
+  <button type="button" class="icon-btn tiny voice-hud-cancel" id="voiceHudCancel" aria-label="음성 검색 취소" title="취소"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
