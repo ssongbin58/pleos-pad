@@ -1,5 +1,5 @@
-/* 플레오스 패드 서비스워커 — 앱 셸 오프라인 캐시 (v2: 홈 미니 지도 · 라라 음성 비서) */
-const CACHE = 'pleos-pad-shell-v2';
+/* 플레오스 패드 서비스워커 — 앱 셸 오프라인 캐시 (v2.1: 자동 GPS · 작은 지도 안 길안내 경로) */
+const CACHE = 'pleos-pad-shell-v3';
 const SHELL = [
   './',
   './index.html',
