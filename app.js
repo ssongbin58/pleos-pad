@@ -1,9 +1,13 @@
 /* =====================================================================
-   플레오스 패드 — Pleos Connect 감성 독립판 (3차 · v2.1)
-   - 홈: 실시간 미니 다크 지도 + 시계·속도계·상담 메모, 큰 원터치 버튼
+   플레오스 패드 — Pleos Connect 감성 독립판 (4차 · v2.2)
+   - 홈: 실시간 미니 다크 지도 + 시계·속도계·상담 메모, 큰 원터치 버튼 + 최근 목적지 칩
    - 라라 음성 비서: 음성 검색(Web Speech API) + 한국어 음성 안내(TTS)
    - v2.1: 첫 로드 자동 GPS 내 위치 추적 · 길안내를 작은 지도 안에서 경로선/거리/시간으로 표시
            (외부 내비 앱은 ‘티맵 앱 열기’ 버튼을 눌렀을 때만 열림)
+   - v2.2: 주행 GPS 자동 따라가기 강화 — 첫 수신·주행 중 TMAP/Leaflet 모두 내 위치 중심 + 주행 줌 16,
+           TMAP 미니 지도에도 내 위치 점 표시·실시간 좌표 갱신, 손으로 끌 때만 자동 따라가기 해제(자유 이동),
+           홈 TMAP 배지 ‘대기’→‘연결됨’ 정확 갱신, 홈 한 화면 컴팩트(한 번에 찾기 + 최근 목적지 칩),
+           TMAP 로고/축척 위치 정리(GPS 배지와 겹침 방지)
    - 기본 길안내 앱 기억(localStorage) · TMAP SDK 로딩 진단/REST 독립 동작
    모든 데이터는 이 기기 브라우저 localStorage에만 저장됩니다.
    ===================================================================== */
@@ -12,6 +16,8 @@
 
   /* ============================== 상수 ============================== */
 
+  const APP_VERSION = '2.2';
+  const FOLLOW_ZOOM = 16; // v2.2: 주행 중 내 위치를 따라갈 때 기본 줌(TMAP·Leaflet 공통)
   const STORAGE_KEY = 'pleosPad.v1';
   const LAST_POS_KEY = 'pleosPad.lastPos.v1'; // v2.1: 마지막 GPS 좌표 캐시(첫 화면 지연 제거)
   const OSRM_ROUTE_URL = 'https://router.project-osrm.org/route/v1/driving/';
@@ -1236,9 +1242,21 @@
     renderRecents();
   }
 
+  // v2.2: 홈 ‘한 번에 찾기’ 아래 최근 목적지 원터치 칩
+  function homeRecentChipsHtml() {
+    if (!state.recents.length) {
+      return '<span class="quick-recent-empty">길안내를 시작하면 최근 목적지가 여기에 쌓여요</span>';
+    }
+    return state.recents.slice(0, 8).map((r) => `<button type="button" class="recent-chip" data-recent-go="${esc(r.id)}" title="${esc(r.name)}으로 길안내">
+      <svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg><span>${esc(r.name)}</span>
+    </button>`).join('');
+  }
+
   function renderRecents() {
     const list = $('#recentList');
     const clearBtn = $('#recentClearBtn');
+    const homeWrap = $('#homeRecents');
+    if (homeWrap) homeWrap.innerHTML = homeRecentChipsHtml();
     if (!list) return;
     if (clearBtn) clearBtn.hidden = !state.recents.length;
     if (!state.recents.length) {
@@ -1274,7 +1292,8 @@
   function recentGo(id) {
     const r = state.recents.find((x) => x.id === id);
     if (!r) return;
-    if (!mapState.initialized) { setTab('nav'); ensureMapReady(); }
+    // v2.2: 홈 칩에서 눌렀으면 내비 탭으로 넘기지 않고 지금 화면(홈 미니 지도) 안에 경로를 그린다
+    if (currentTab === 'nav' && !mapState.initialized) ensureMapReady();
     selectDestination({ name: r.name, address: r.address, lat: r.lat, lng: r.lng }, { skipSpeak: true });
     launchGuidance();
   }
@@ -1336,14 +1355,28 @@
     return fresh;
   }
 
+  // v2.2: 줌/이동 애니메이션 중에 지도를 제거하면 Leaflet transitionend가 뒤늦게 돌아 _leaflet_pos 오류가 날 수 있어
+  //       애니메이션·transitionend 리스너를 먼저 정리한 뒤 제거한다.
+  function safeRemoveLeaflet(map) {
+    if (!map) return;
+    try { if (typeof map._stop === 'function') map._stop(); } catch (e) {}
+    try {
+      if (map._container && map._catchTransitionEnd && window.L && L.DomEvent && typeof L.DomEvent.off === 'function') {
+        L.DomEvent.off(map._container, 'transitionend', map._catchTransitionEnd, map);
+      }
+    } catch (e) {}
+    try { map._animatingZoom = false; } catch (e) {}
+    try { map.remove(); } catch (e) {}
+  }
+
   function destroyLeaflet() {
-    try { if (mapState.leaflet) mapState.leaflet.remove(); } catch (e) {}
+    if (mapState.leaflet) safeRemoveLeaflet(mapState.leaflet);
     mapState.leaflet = null; mapState.tileLayer = null; mapState.leafletMarkers = null;
-    mapState.routeLayer = null; mapState.trafficGroup = null;
+    mapState.routeLayer = null; mapState.trafficGroup = null; mapState._meMarker = null;
   }
   function destroyTmap() {
     try { clearTmapMarkers(); clearTmapRoute(); clearTmapTraffic(); } catch (e) {}
-    mapState.tmap = null;
+    mapState.tmap = null; mapState._tmapMe = null;
   }
 
   function clearTmapMarkers() {
@@ -1357,6 +1390,73 @@
   function clearTmapTraffic() {
     mapState.tmapTrafficPolylines.forEach((p) => { try { p.setMap(null); } catch (e) {} });
     mapState.tmapTrafficPolylines = [];
+  }
+
+  /* ---------- v2.2: TMAP 지도 보조(줌 고정 · 내 위치 팔로우 · 로고/축척 위치 정리 · 사용자 드래그 감지) ---------- */
+
+  // TMAP 줌은 애니메이션 중이면 setZoom을 무시할 수 있어(getZoom으로 확인 후) 잠시 뒤 한 번 더 맞춘다.
+  function setTmapZoom(tmap, zoom) {
+    if (!tmap || !window.Tmapv2) return;
+    const z = Math.round(Number(zoom) || FOLLOW_ZOOM);
+    try {
+      if (typeof tmap.setZoom !== 'function') return;
+      const cur = typeof tmap.getZoom === 'function' ? Number(tmap.getZoom()) : NaN;
+      if (isFinite(cur) && cur === z) return;
+      tmap.setZoom(z);
+      setTimeout(() => {
+        try {
+          if (!tmap || typeof tmap.getZoom !== 'function' || typeof tmap.setZoom !== 'function') return;
+          const now = Number(tmap.getZoom());
+          if (isFinite(now) && now !== z) tmap.setZoom(z);
+        } catch (e) {}
+      }, 280);
+    } catch (e) {}
+  }
+
+  // TMAP 지도를 좌표 중심으로 이동 + 줌 고정 (v2.2 주행 줌 16)
+  function tmapCenterOn(tmap, pos, zoom) {
+    if (!tmap || !pos || !window.Tmapv2 || !window.Tmapv2.LatLng) return;
+    try {
+      const ll = new window.Tmapv2.LatLng(pos.lat, pos.lng);
+      if (typeof tmap.setCenter === 'function') tmap.setCenter(ll);
+      else if (typeof tmap.panTo === 'function') tmap.panTo(ll);
+    } catch (e) {}
+    setTmapZoom(tmap, zoom);
+  }
+
+  // TMAP 지도에서 사용자가 손으로 끌면 자동 따라가기 해제 (프로그램 이동은 이벤트를 만들지 않는다)
+  function bindTmapUserDrag(tmap) {
+    if (!tmap || tmap.__pleosDragBound) return;
+    const cb = () => onMapUserDrag();
+    try {
+      if (typeof tmap.addListener === 'function') {
+        tmap.addListener('dragstart', cb);
+        tmap.addListener('drag', cb);
+        tmap.__pleosDragBound = true;
+      } else if (window.Tmapv2 && window.Tmapv2.event && typeof window.Tmapv2.event.addListener === 'function') {
+        window.Tmapv2.event.addListener(tmap, 'dragstart', cb);
+        tmap.__pleosDragBound = true;
+      }
+    } catch (e) {}
+  }
+
+  // TMAP JS SDK v2는 지도 div 안에 로고(210×35, bottom:1 right:1)와 축척(64×18, bottom:10 right:20)을
+  // absolute 자식으로 붙인다. 카드 모서리에 잘리고 GPS 배지와 붙어 보이므로 CSS 클래스로 위치를 정리한다.
+  function tidyTmapOverlays(canvasId) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    Array.from(canvas.children).forEach((el) => {
+      if (!el || !el.style || el.style.position !== 'absolute') return;
+      if (el.style.width === '210px' && el.style.height === '35px') el.classList.add('pleos-tmap-logo');
+      else if (el.style.width === '64px' && el.style.height === '18px') el.classList.add('pleos-tmap-scale');
+    });
+  }
+
+  function meMarkerOffset(size) {
+    try {
+      if (window.Tmapv2 && window.Tmapv2.Point) return new window.Tmapv2.Point(size / 2, size / 2);
+    } catch (e) {}
+    return null;
   }
 
   function setMapStatus(kind, text) {
@@ -1384,9 +1484,11 @@
       return;
     }
     const center = currentDest ? { lat: currentDest.lat, lng: currentDest.lng } : (mapState.lastPos || DEFAULT_VIEW);
+    // v2.2: 내 위치·목적지가 있으면 주행 줌 16으로 시작
+    const startZoom = (currentDest || mapState.lastPos) ? FOLLOW_ZOOM : DEFAULT_VIEW.zoom;
     const map = L.map('map', {
       center: [center.lat, center.lng],
-      zoom: DEFAULT_VIEW.zoom,
+      zoom: startZoom,
       zoomControl: false,
       attributionControl: true
     });
@@ -1559,7 +1661,8 @@
 
   async function tryTmap(key) {
     const token = mapState.token;
-    mapState.tmapStatus = 'pending';
+    // v2.2: 미니 지도에서 이미 TMAP 연결을 확인했으면(ok) 내비 지도 재연결 중에도 ‘연결됨’ 배지를 유지한다
+    if (mapState.tmapStatus !== 'ok') mapState.tmapStatus = 'pending';
     mapState.tmapFailStage = ''; mapState.tmapFailCode = ''; mapState.tmapFailDetail = '';
     setTmapDiag('loader', 'jsv2 로더 요청 중');
     refreshModeUI();
@@ -1590,6 +1693,8 @@
       if (token !== mapState.token) { try { tmap.setMap && tmap.setMap(null); } catch (e) {} return; }
       mapState.tmap = tmap;
       mapState.engine = 'tmap';
+      bindTmapUserDrag(tmap);
+      setTmapZoom(tmap, FOLLOW_ZOOM);
       // v2: 500ms 고정 대기 → 2.5초까지 120ms 간격 폴링 (느린 모바일·네트워크에서 render_failed 오탐 방지)
       const rendered = await waitForTmapRender(token, 'map', 2500);
       if (rendered.aborted) return;
@@ -1599,6 +1704,9 @@
       setTmapDiag('ok', `render ${rendered.ms}ms · TMAP 지도 연결 완료`);
       setMapStatus('tmap', 'TMAP 지도 연결됨 · 실시간 교통정보·주변 카테고리 검색·자동차 경로 요약 사용 가능');
       refreshModeUI();
+      tidyTmapOverlays('map');
+      setTimeout(() => { if (token === mapState.token) tidyTmapOverlays('map'); }, 400);
+      setTmapZoom(tmap, FOLLOW_ZOOM);
       if (currentDest) placeMarker(currentDest);
       if (mapState.lastPos) placeMeMarker(mapState.lastPos);
       if (guidance.active && guidance.route && currentDest) drawMainRoute(guidance.route);
@@ -1696,13 +1804,14 @@
     initialized: false, stale: false, token: 0, engine: 'none',
     leaflet: null, tileLayer: null, markers: null,
     tmap: null, tmapMarkers: [], tmapRoutePolylines: [], routeLayer: null,
+    tmapPin: null, tmapMe: null, tmapMeMap: null,
     resizeTimer: null
   };
 
   function miniCenter() {
-    if (currentDest) return { lat: currentDest.lat, lng: currentDest.lng, zoom: 16 };
-    if (mapState.lastPos) return { lat: mapState.lastPos.lat, lng: mapState.lastPos.lng, zoom: 15 };
-    return { lat: DEFAULT_VIEW.lat, lng: DEFAULT_VIEW.lng, zoom: 15 };
+    if (currentDest) return { lat: currentDest.lat, lng: currentDest.lng, zoom: FOLLOW_ZOOM };
+    if (mapState.lastPos) return { lat: mapState.lastPos.lat, lng: mapState.lastPos.lng, zoom: FOLLOW_ZOOM };
+    return { lat: DEFAULT_VIEW.lat, lng: DEFAULT_VIEW.lng, zoom: DEFAULT_VIEW.zoom };
   }
 
   function setMiniStatus(text) {
@@ -1723,7 +1832,7 @@
   }
 
   function destroyMiniLeaflet() {
-    try { if (miniState.leaflet) miniState.leaflet.remove(); } catch (e) {}
+    if (miniState.leaflet) safeRemoveLeaflet(miniState.leaflet);
     miniState.leaflet = null; miniState.tileLayer = null; miniState.markers = null; miniState.routeLayer = null;
   }
   function destroyMiniTmap() {
@@ -1732,7 +1841,31 @@
     try { (miniState.tmapRoutePolylines || []).forEach((p) => { try { p.setMap(null); } catch (e) {} }); } catch (e) {}
     miniState.tmapRoutePolylines = [];
     try { if (miniState.tmap && miniState.tmap.setMap) miniState.tmap.setMap(null); } catch (e) {}
-    miniState.tmap = null;
+    miniState.tmap = null; miniState.tmapPin = null; miniState.tmapMe = null; miniState.tmapMeMap = null;
+  }
+
+  // v2.2: TMAP 미니 지도의 ‘내 위치’ 파란 점 — 매 GPS 업데이트마다 좌표를 갱신한다
+  function placeMiniTmapMe(pos) {
+    if (!pos || !miniState.tmap || !window.Tmapv2 || !window.Tmapv2.Marker) return;
+    const T = window.Tmapv2;
+    try {
+      const ll = new T.LatLng(pos.lat, pos.lng);
+      if (miniState.tmapMe && typeof miniState.tmapMe.setPosition === 'function') {
+        miniState.tmapMe.setPosition(ll);
+        if (miniState.tmapMeMap !== miniState.tmap && typeof miniState.tmapMe.setMap === 'function') {
+          miniState.tmapMe.setMap(miniState.tmap);
+          miniState.tmapMeMap = miniState.tmap;
+        }
+        return;
+      }
+      if (miniState.tmapMe) { try { miniState.tmapMe.setMap(null); } catch (e) {} }
+      const opts = {
+        position: ll, icon: meSvgDataUrl(), iconSize: new T.Size(28, 28), title: '내 위치', zIndex: 200, map: miniState.tmap
+      };
+      const off = meMarkerOffset(28); if (off) opts.offset = off;
+      miniState.tmapMe = new T.Marker(opts);
+      miniState.tmapMeMap = miniState.tmap;
+    } catch (e) {}
   }
 
   function drawMiniMarkers() {
@@ -1748,21 +1881,20 @@
         }
       } catch (e) {}
     } else if (miniState.engine === 'tmap' && miniState.tmap && window.Tmapv2 && window.Tmapv2.Marker) {
-      miniState.tmapMarkers.forEach((m) => { try { m.setMap(null); } catch (e) {} });
-      miniState.tmapMarkers = [];
       try {
-        const mk = new window.Tmapv2.Marker({
-          position: new window.Tmapv2.LatLng(anchor.lat, anchor.lng),
-          icon: pinSvgDataUrl(), iconSize: new window.Tmapv2.Size(28, 34), title: anchor.name || '', map: miniState.tmap
-        });
-        miniState.tmapMarkers.push(mk);
-        if (mapState.lastPos) {
-          const me = new window.Tmapv2.Marker({
-            position: new window.Tmapv2.LatLng(mapState.lastPos.lat, mapState.lastPos.lng),
-            icon: meSvgDataUrl(), iconSize: new window.Tmapv2.Size(20, 20), title: '내 위치', map: miniState.tmap
-          });
-          miniState.tmapMarkers.push(me);
+        const T = window.Tmapv2;
+        if (miniState.tmapPin && typeof miniState.tmapPin.setPosition === 'function') {
+          miniState.tmapPin.setPosition(new T.LatLng(anchor.lat, anchor.lng));
+        } else {
+          if (miniState.tmapPin) { try { miniState.tmapPin.setMap(null); } catch (e) {} }
+          const opts = {
+            position: new T.LatLng(anchor.lat, anchor.lng),
+            icon: pinSvgDataUrl(), iconSize: new T.Size(28, 34), title: anchor.name || '', map: miniState.tmap
+          };
+          miniState.tmapPin = new T.Marker(opts);
         }
+        miniState.tmapMarkers = [miniState.tmapPin];
+        if (mapState.lastPos) placeMiniTmapMe(mapState.lastPos);
       } catch (e) {}
     }
   }
@@ -1791,6 +1923,15 @@
     setMiniStatus(note || '실시간 기본 지도(OSM 다크) · 끌어서 이동');
   }
 
+  // v2.2: 홈 미니 지도에서 TMAP 타일/SDK가 실제로 로드되면 상단 배지를 ‘TMAP 연결됨’으로 정확히 갱신
+  function markTmapConnected() {
+    if (!tmapKey()) return;
+    if (mapState.tmapStatus === 'ok') return;
+    mapState.tmapStatus = 'ok';
+    if (!tmapDiag.stage || tmapDiag.stage === 'idle') setTmapDiag('ok', 'TMAP 미니 지도 연결 완료');
+    refreshModeUI();
+  }
+
   async function initMiniTmap(key, token) {
     await ensureTmapSdk(key);
     if (token !== miniState.token) return;
@@ -1806,13 +1947,21 @@
     } catch (e) { throw tmapFail('map_create_error', 'map_create_error', (e && e.message ? String(e.message) : '').slice(0, 80)); }
     if (token !== miniState.token) { try { tmap.setMap && tmap.setMap(null); } catch (e) {} return; }
     miniState.tmap = tmap; miniState.engine = 'tmap';
+    bindTmapUserDrag(tmap);
+    setTmapZoom(tmap, c.zoom);
     // v2: 고정 150ms 대기 대신 2.5초까지 폴링 (느린 모바일·네트워크 오탐 방지)
     const rendered = await waitForMiniRender(token, 2500);
     if (rendered.aborted) return;
     if (!rendered.ok) throw tmapFail(`render_failed(${rendered.ms}ms)`, 'render_failed', `2.5초 폴링 후에도 미니 지도 DOM 없음 (${rendered.ms}ms)`);
+    // v2.2: 렌더 직후 주행 줌(16)과 내 위치 중심을 한 번 더 고정
+    setTmapZoom(tmap, c.zoom);
+    if (geo.follow && mapState.lastPos && !currentDest && !guidance.active) tmapCenterOn(tmap, mapState.lastPos, FOLLOW_ZOOM);
     drawMiniMarkers();
+    tidyTmapOverlays('miniMap');
+    setTimeout(() => { if (token === miniState.token) tidyTmapOverlays('miniMap'); }, 420);
     if (guidance.active && guidance.route && currentDest) drawMiniRoute(guidance.route);
     setMiniStatus('TMAP 실시간 미니 지도 · 끌어서 이동');
+    markTmapConnected();
   }
 
   async function waitForMiniRender(token, maxMs) {
@@ -1836,8 +1985,19 @@
     if (!key) { initMiniLeaflet(); return; }
     // 키가 있으면 기본 지도(OSM 다크)를 먼저 보여주고, TMAP SDK가 준비되면 TMAP 지도로 바꿔 그린다.
     initMiniLeaflet('TMAP 미니 지도 준비 중… (잠시 기본 지도 표시)');
-    initMiniTmap(key, token).catch(() => {
+    initMiniTmap(key, token).catch((err) => {
       if (token !== miniState.token) return;
+      // v2.2: 미니 지도에서 TMAP 연결이 실패하면 배지도 ‘대기’에 머물지 않고 실제 실패 상태로 갱신
+      if (mapState.tmapStatus === 'pending' || mapState.tmapStatus === 'ok') {
+        mapState.tmapStatus = 'failed';
+        mapState.tmapFailStage = (err && err.stage) ? err.stage : 'sdk_missing';
+        mapState.tmapFailCode = (err && err.code) ? err.code : ((err && err.message) || 'unknown');
+        mapState.tmapFailDetail = (err && err.detail) ? err.detail : '';
+        if (tmapDiag.stage === 'idle' || tmapDiag.stage === 'loader' || tmapDiag.stage === 'sdk_ready' || !tmapDiag.stage) {
+          setTmapDiag(mapState.tmapFailStage, mapState.tmapFailDetail || mapState.tmapFailCode);
+        }
+        refreshModeUI();
+      }
       if (miniState.engine !== 'leaflet') initMiniLeaflet('TMAP 미니 지도 실패 · 기본 지도(OSM 다크)로 표시');
       else setMiniStatus('TMAP 미니 지도 실패 · 기본 지도(OSM 다크)로 표시');
     });
@@ -1863,11 +2023,8 @@
     if (!place) return;
     const lat = Number(place.lat), lng = Number(place.lng);
     if (!isFinite(lat) || !isFinite(lng)) return;
-    if (miniState.engine === 'leaflet' && miniState.leaflet) {
-      try { miniState.leaflet.setView([lat, lng], 16, { animate: true }); } catch (e) {}
-    } else if (miniState.engine === 'tmap' && miniState.tmap && window.Tmapv2) {
-      try { miniState.tmap.setCenter(new window.Tmapv2.LatLng(lat, lng)); } catch (e) {}
-    }
+    // v2.2: Leaflet·TMAP 모두 목적지 중심 + 줌 16으로 맞춘다
+    recenterMiniTo({ lat, lng }, { animate: true, zoom: FOLLOW_ZOOM });
   }
 
   function expandFromMini() {
@@ -1936,14 +2093,23 @@
       mapState._meMarker = L.marker([pos.lat, pos.lng], { icon, title: '내 위치', zIndexOffset: 500 }).addTo(mapState.leafletMarkers);
     } else if (mapState.engine === 'tmap' && mapState.tmap && window.Tmapv2 && window.Tmapv2.Marker) {
       try {
-        if (mapState._tmapMe) { try { mapState._tmapMe.setMap(null); } catch (e) {} }
-        mapState._tmapMe = new window.Tmapv2.Marker({
-          position: new window.Tmapv2.LatLng(pos.lat, pos.lng),
-          icon: meSvgDataUrl(),
-          iconSize: new window.Tmapv2.Size(28, 28),
-          title: '내 위치',
-          map: mapState.tmap
-        });
+        const T = window.Tmapv2;
+        // v2.2: 매 위치 업데이트마다 마커를 새로 만들지 않고 좌표만 갱신
+        if (mapState._tmapMe && typeof mapState._tmapMe.setPosition === 'function') {
+          mapState._tmapMe.setPosition(new T.LatLng(pos.lat, pos.lng));
+        } else {
+          if (mapState._tmapMe) { try { mapState._tmapMe.setMap(null); } catch (e) {} }
+          const opts = {
+            position: new T.LatLng(pos.lat, pos.lng),
+            icon: meSvgDataUrl(),
+            iconSize: new T.Size(28, 28),
+            title: '내 위치',
+            zIndex: 200,
+            map: mapState.tmap
+          };
+          const off = meMarkerOffset(28); if (off) opts.offset = off;
+          mapState._tmapMe = new T.Marker(opts);
+        }
       } catch (e) {}
     }
   }
@@ -2769,35 +2935,64 @@
   function recenterMainTo(pos, opts) {
     if (!pos) return;
     const o = opts || {};
+    const zoom = o.zoom || FOLLOW_ZOOM;
     if (mapState.engine === 'leaflet' && mapState.leaflet) {
-      try { mapState.leaflet.setView([pos.lat, pos.lng], o.zoom || Math.max(mapState.leaflet.getZoom(), 15), { animate: o.animate !== false }); } catch (e) {}
+      try { mapState.leaflet.setView([pos.lat, pos.lng], zoom, { animate: o.animate !== false }); } catch (e) {}
     } else if (mapState.engine === 'tmap' && mapState.tmap && window.Tmapv2) {
-      try { mapState.tmap.setCenter(new window.Tmapv2.LatLng(pos.lat, pos.lng)); } catch (e) {}
+      tmapCenterOn(mapState.tmap, pos, zoom);
     }
   }
 
   function recenterMiniTo(pos, opts) {
     if (!pos) return;
     const o = opts || {};
+    const zoom = o.zoom || FOLLOW_ZOOM;
     if (miniState.engine === 'leaflet' && miniState.leaflet) {
-      try { miniState.leaflet.setView([pos.lat, pos.lng], o.zoom || 15, { animate: o.animate !== false }); } catch (e) {}
+      try { miniState.leaflet.setView([pos.lat, pos.lng], zoom, { animate: o.animate !== false }); } catch (e) {}
     } else if (miniState.engine === 'tmap' && miniState.tmap && window.Tmapv2) {
-      try { miniState.tmap.setCenter(new window.Tmapv2.LatLng(pos.lat, pos.lng)); } catch (e) {}
+      tmapCenterOn(miniState.tmap, pos, zoom);
     }
   }
 
-  // 사용자가 지도를 손으로 끌면 자동 따라가기 잠시 멈춤 — ‘내 위치’를 누르면 다시 추적 모드
+  // 사용자가 지도를 손으로 끌면 자동 따라가기(autoFollow) 해제 — ‘내 위치’를 누르면 다시 추적 모드 + 줌 16
   function onMapUserDrag() {
     if (!geo.follow) return;
     geo.follow = false;
     updateGeoUI();
   }
 
+  // v2.2: TMAP SDK dragstart 이벤트가 없는 버전·WebView도 있어, 지도 캔버스에서의 포인터/터치 이동도 함께 감지한다.
+  // (프로그램에 의한 setCenter/setZoom은 포인터 이벤트를 만들지 않으므로 사용자 드래그만 걸린다)
+  function bindMapDragGuard() {
+    [['.mini-map-wrap', '#miniMap'], ['.map-wrap', '#map']].forEach(([wrapSel, canvasSel]) => {
+      const wrap = $(wrapSel);
+      if (!wrap || wrap.__pleosDragGuard) return;
+      wrap.__pleosDragGuard = true;
+      let down = null;
+      const begin = (target, x, y) => {
+        if (!(target && target.closest && target.closest(canvasSel))) { down = null; return; }
+        down = { x, y };
+      };
+      const move = (x, y) => {
+        if (!down) return;
+        if (Math.hypot(x - down.x, y - down.y) > 10) { down = null; onMapUserDrag(); }
+      };
+      wrap.addEventListener('pointerdown', (ev) => begin(ev.target, ev.clientX, ev.clientY));
+      window.addEventListener('pointermove', (ev) => move(ev.clientX, ev.clientY));
+      window.addEventListener('pointerup', () => { down = null; });
+      window.addEventListener('pointercancel', () => { down = null; });
+      wrap.addEventListener('touchstart', (ev) => { const t = ev.touches && ev.touches[0]; if (t) begin(ev.target, t.clientX, t.clientY); }, { passive: true });
+      wrap.addEventListener('touchmove', (ev) => { const t = ev.touches && ev.touches[0]; if (t) move(t.clientX, t.clientY); }, { passive: true });
+      wrap.addEventListener('touchend', () => { down = null; }, { passive: true });
+    });
+  }
+
   function resumeGeoFollow() {
-    if (!mapState.lastPos) { updateGeoUI(); return; }
     geo.follow = true;
-    recenterMainTo(mapState.lastPos, { animate: true, zoom: 16 });
-    recenterMiniTo(mapState.lastPos, { animate: true, zoom: 15 });
+    if (mapState.lastPos) {
+      recenterMainTo(mapState.lastPos, { animate: false, zoom: FOLLOW_ZOOM });
+      recenterMiniTo(mapState.lastPos, { animate: false, zoom: FOLLOW_ZOOM });
+    }
     updateGeoUI();
   }
 
@@ -2850,13 +3045,15 @@
     saveStoredPos(mapState.lastPos);
     placeMeMarker(mapState.lastPos);
     try { drawMiniMarkers(); } catch (e) {}
+    // v2.2: autoFollow(geo.follow) 기본 ON — 길안내 중이 아니면 매 위치 업데이트마다 TMAP·Leaflet 모두
+    //       현재 GPS 좌표 중심 + 주행 줌 16으로 따라간다. (정지 중이어도 위치 갱신마다 마커·중심 동기화)
     const canAutoFollow = geo.follow && !guidance.active && !currentDest;
     if (canAutoFollow) {
-      recenterMainTo(mapState.lastPos, { animate: true, zoom: Math.max(15, DEFAULT_VIEW.zoom) });
-      recenterMiniTo(mapState.lastPos, { animate: true, zoom: 15 });
+      recenterMainTo(mapState.lastPos, { animate: true, zoom: FOLLOW_ZOOM });
+      recenterMiniTo(mapState.lastPos, { animate: true, zoom: FOLLOW_ZOOM });
     } else if (manual) {
-      recenterMainTo(mapState.lastPos, { animate: false, zoom: 16 });
-      recenterMiniTo(mapState.lastPos, { animate: false, zoom: 15 });
+      recenterMainTo(mapState.lastPos, { animate: false, zoom: FOLLOW_ZOOM });
+      recenterMiniTo(mapState.lastPos, { animate: false, zoom: FOLLOW_ZOOM });
     }
     updateGeoUI();
     if (guidance.active) updateMiniRouteBar();
@@ -2933,6 +3130,12 @@
       const btn = $('#locateBtn');
       if (btn) btn.classList.add('is-busy');
       geo.follow = true;
+      // v2.2: ‘내 위치’ 즉시 복귀 — GPS 응답을 기다리지 않고 이미 알고 있는 마지막 좌표로 바로 중심·줌 16
+      if (mapState.lastPos) {
+        recenterMainTo(mapState.lastPos, { animate: false, zoom: FOLLOW_ZOOM });
+        recenterMiniTo(mapState.lastPos, { animate: false, zoom: FOLLOW_ZOOM });
+        updateGeoUI();
+      }
       try {
         navigator.geolocation.getCurrentPosition((pos) => {
           if (btn) btn.classList.remove('is-busy');
@@ -3608,6 +3811,8 @@
     // 창 크기 변경
     window.addEventListener('resize', () => { scheduleMapResize(); scheduleMiniResize(); });
     window.addEventListener('orientationchange', () => setTimeout(scheduleMapResize, 250));
+    // v2.2: 지도(홈 미니·내비 모두)를 손으로 끌었을 때만 자동 따라가기 해제
+    bindMapDragGuard();
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && state.settings.traffic && mapState.initialized) scheduleTrafficRefresh(800);
     });
@@ -3652,10 +3857,11 @@
   if (/[?&]debug=1/.test(location.search)) {
     try {
       window.__pleos = {
-        loadTmapSdk, ensureTmapSdk, initMiniMap, initMap, tryTmap, doSearch, doNearby, handleVoiceCommand, speak,
+        version: APP_VERSION, loadTmapSdk, ensureTmapSdk, initMiniMap, initMap, tryTmap, doSearch, doNearby, handleVoiceCommand, speak,
         locateUser, startGeoTracking, computeRoute, launchGuidance, endGuidance, openExternalNav,
+        recenterMainTo, recenterMiniTo, tidyTmapOverlays,
         get state() { return state; }, get mapState() { return mapState; }, get miniState() { return miniState; },
-        get geo() { return geo; }, get guidance() { return guidance; }, get currentDest() { return currentDest; }, tmapDiag
+        get geo() { return geo; }, get autoFollow() { return geo.follow; }, get guidance() { return guidance; }, get currentDest() { return currentDest; }, tmapDiag
       };
     } catch (e) {}
   }

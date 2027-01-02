@@ -166,6 +166,13 @@ html[data-theme="light"] .statusbar {
 .brand-text { min-width: 0; }
 .brand-text strong { display: block; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; white-space: nowrap; }
 .brand-text span { display: block; font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; margin-top: 1px; white-space: nowrap; }
+/* v2.2: 상단 브랜드 옆 작은 버전 표시 — 새 버전인지 바로 구분 */
+.ver-tag {
+  display: inline-block; margin-left: 4px; padding: 1px 6px; vertical-align: 2px;
+  border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: 0.02em;
+  color: #8ec1ff; background: var(--accent-soft); border: 1px solid rgba(59, 140, 255, 0.32);
+}
+html[data-theme="light"] .ver-tag { color: #1d4ed8; }
 
 .status-right { display: flex; align-items: center; gap: 8px; flex: none; }
 
@@ -349,6 +356,9 @@ code {
     "fav fav"
     "launcher launcher";
 }
+/* v2.2: 데스크톱·태블릿 가로(빠의 좁은 화면)에서는 묶음 래퍼를 풀어 기존 그리드 영역을 그대로 쓰고,
+   넓은 화면(≥961px)에서만 .home-fold / .home-side를 실제 그리드로 만든다 */
+.home-fold, .home-side { display: contents; }
 .mini-map-card { grid-area: minimap; }
 .hero { grid-area: hero; }
 .speedo-card { grid-area: speedo; }
@@ -508,6 +518,29 @@ html[data-theme="light"] .mini-map-canvas .leaflet-tile-pane {
 .pin-marker.mini::after { width: 8px; height: 8px; }
 .me-marker.mini { width: 14px; height: 14px; border-width: 2.5px; box-shadow: 0 0 0 5px rgba(34, 211, 238, 0.22); }
 .mini-map-canvas .leaflet-control-attribution { margin: 0 10px 0 0; border-radius: 8px 8px 0 0; }
+/* v2.2: 지도 상태 바를 지도 캔버스보다 위에 두어 GPS 배지가 저작권/로고와 절대 겹치지 않게 */
+.mini-map-status { position: relative; z-index: 3; }
+
+/* v2.2: TMAP SDK v2가 지도 div에 직접 붙이는 로고(210×35, bottom:1 right:1)·축척(64×18) 위치 정리
+   — 카드 모서리(라운드)에 잘리고 GPS 배지와 붙어 보이던 문제 수정 */
+.pleos-tmap-logo {
+  bottom: 10px !important;
+  right: 10px !important;
+  width: 64px !important;
+  height: 26px !important;
+  background-position: center center !important;
+  background-size: 52px 24px !important;
+  background-color: rgba(6, 10, 21, 0.74) !important;
+  border-radius: 8px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.28);
+  z-index: 450 !important;
+}
+.pleos-tmap-scale {
+  bottom: 13px !important;
+  right: 82px !important;
+  z-index: 449 !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
 
 /* ---------- 큰 원터치 버튼 ---------- */
 .quick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -544,6 +577,27 @@ html[data-theme="light"] .mini-map-canvas .leaflet-tile-pane {
 .quick-grid-nav .quick-text span { font-size: 11.5px; }
 .chip-wrap-sub { gap: 6px; }
 .chip-wrap-sub .chip { height: 34px; padding: 0 11px; font-size: 12px; }
+
+/* v2.2: 홈 ‘한 번에 찾기’ 바로 아래 최근 목적지 원터치 칩 */
+.quick-recents { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; }
+.quick-recents-label {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  font-size: 11.5px; font-weight: 800; color: var(--accent-text); white-space: nowrap;
+}
+.quick-recents-label .ic { width: 14px; height: 14px; color: var(--accent); }
+.quick-recents-chips { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.quick-recents-chips::-webkit-scrollbar { display: none; }
+.recent-chip {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  height: 30px; padding: 0 11px; border-radius: 999px;
+  background: var(--glass-2); border: 1px solid var(--line);
+  color: var(--text); font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer;
+  transition: border-color 0.16s, background 0.16s, transform 0.16s;
+}
+.recent-chip .ic { width: 13px; height: 13px; color: var(--accent); }
+.recent-chip:hover { border-color: rgba(77, 155, 255, 0.6); background: var(--accent-soft); }
+.recent-chip:active { transform: scale(0.97); }
+.quick-recent-empty { font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 
 .fav-grid {
   display: grid;
@@ -1196,6 +1250,73 @@ html[data-theme="light"] .tts-state { color: #047857; }
 #favModal { z-index: 210; }
 #confirmModal { z-index: 230; }
 #settingsModal { z-index: 200; }
+
+/* ================= v2.2: 홈 컴팩트 레이아웃 (태블릿·데스크톱 가로 ≥961px) =================
+   홈 첫 화면(미니 지도 + 시계·속도계·메모 + 한 번에 찾기·최근 목적지)을 100dvh 안에 넣어
+   스크롤 없이 한눈에 보이게 한다. 자주 가는 곳·빠른 앱 런처는 그 아래로 스크롤된다. */
+@media (min-width: 961px) {
+  .app-main { padding-top: clamp(8px, 0.9vw, 14px); }
+  .home-grid { display: flex; flex-direction: column; gap: 12px; }
+  .home-fold {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-areas: "minimap side" "quick quick";
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 12px 14px;
+    height: calc(100vh - 64px - 14px - 92px);
+    height: calc(100dvh - 64px - 14px - 92px);
+    min-height: 530px;
+    min-width: 0;
+  }
+  .home-fold .mini-map-card { grid-area: minimap; min-height: 0; height: auto; }
+  .home-fold .quick-card { grid-area: quick; padding: 12px 14px 10px; }
+  .home-fold .quick-card .card-head { margin-bottom: 8px; }
+  .home-fold .quick-card .card-title { font-size: 14px; }
+  .home-fold .quick-card .soft-badge { font-size: 10.5px; padding: 3px 8px; }
+  .home-fold .quick-grid-home { gap: 10px; }
+  .home-fold .quick-grid-home .quick-btn { min-height: 82px; padding: 10px 12px; gap: 10px; border-radius: 16px; }
+  .home-fold .quick-grid-home .quick-icon { width: 44px; height: 44px; border-radius: 13px; }
+  .home-fold .quick-grid-home .quick-icon .ic { width: 23px; height: 23px; }
+  .home-fold .quick-grid-home .quick-text strong { font-size: 15px; }
+  .home-fold .quick-grid-home .quick-text span { font-size: 11px; }
+
+  /* 우측 40%: 시계·속도계·상담 메모 — 컴팩트 */
+  .home-side {
+    grid-area: side;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 10px; min-height: 0; min-width: 0;
+  }
+  .home-side > .hero, .home-side > .speedo-card, .home-side > .memo-peek { grid-area: auto; min-height: 0; }
+  .home-side .card-pad { padding: 9px 14px; }
+  .home-side .hero .eyebrow { font-size: 12px; }
+  .home-side .hero-clock { margin-top: 0; }
+  .home-side .hero-time { font-size: clamp(28px, 2.6vw, 38px); }
+  .home-side .hero-sec { font-size: 13px; }
+  .home-side .hero-date { margin: 1px 0 5px; font-size: 12px; }
+  .home-side .hero-actions { gap: 6px; }
+  .home-side .hero-actions .btn { height: 30px; padding: 0 11px; font-size: 12px; border-radius: 11px; }
+  .home-side .hero-actions .btn .ic { width: 15px; height: 15px; }
+  .home-side .speedo-card .card-head { margin-bottom: 0; }
+  .home-side .speedo-card .card-title, .home-side .memo-peek .card-title { font-size: 14px; }
+  .home-side .speedo-card .btn.small, .home-side .memo-peek .btn.small { height: 30px; padding: 0 10px; font-size: 11.5px; }
+  .home-side .speedo-readout { padding: 0; }
+  .home-side .speedo-value { font-size: clamp(25px, 2.5vw, 36px); }
+  .home-side .speedo-unit { font-size: 13px; }
+  .home-side .speedo-status { margin-top: 1px; font-size: 10.5px; }
+  .home-side .memo-peek { display: flex; flex-direction: column; overflow: hidden; }
+  .home-side .memo-peek .card-head { margin-bottom: 2px; }
+  .home-side .memo-peek-head { margin-bottom: 4px; }
+  .home-side .memo-count-line { font-size: 12px; }
+  .home-side .memo-peek-head .soft-badge { font-size: 10.5px; padding: 3px 8px; }
+  .home-side .memo-peek-list { flex: 1; min-height: 0; overflow-y: auto; gap: 4px; }
+  .home-side .memo-peek-list li { padding: 4px 9px; font-size: 11.5px; gap: 1px 6px; line-height: 1.35; }
+  .home-side .memo-peek-list li.empty { padding: 6px 10px; font-size: 11px; line-height: 1.4; }
+  .home-side .peek-name { font-size: 11.5px; }
+  .home-side .peek-meta { font-size: 10.5px; }
+  .home-side .peek-text { font-size: 11px; }
+}
 
 /* ================= 반응형 ================= */
 
